@@ -285,3 +285,42 @@ The nominal strength is 2/3. The first six gains are 1.5, the seventh is
 strengths and the same Euler interval widths. The early and constant
 dose sums differ by one floating-point ULP on this grid.
 [Per-arm strengths and outcomes](docs/warm-sunset-raw3-two-case-scheduled-strength.json)
+
+## Merge native video sliders
+
+Install the standalone `particle-slider-merging` 0.2 wheel in the LTX
+interpreter alongside its pinned lifecycle package. This is the merge wheel
+source used for verification.
+
+```sh
+/path/to/ltx/bin/python -m pip install \
+  'particle-slider-merging @ git+https://github.com/HyperGAN/particle-sliders.git@f8865c917fdb740757a533470c1f1c3ce11d1a20#subdirectory=packages/particle-slider-merging'
+```
+
+Use the core CLI with the product interpreter that reads your RAW files. For
+example, this keeps the first slider at strength 1 and subtracts a quarter of
+the second. Both inputs must identify the same base checkpoint, native
+factory, geometry and target projections.
+
+```sh
+particle-slider merge --model ltx-2.5 --runtime-python /path/to/ltx/bin/python \
+  --slider warm.pt 1 --slider cool.pt -0.25 --out blend.safetensors
+```
+
+The single file preserves each native RAW and its signed strength. At replay,
+LTX concatenates each host's rank-4 down and up projections into an exact
+signed sum, using one native model instance. The normal adapter strength
+scales the whole sum. Pass the file to the existing `sample-latents --raw`
+argument in the admitted owner process. A historical
+`ltx25_native_video95` file requires its archived inference factory and can
+be opened with the merged inference reader in that environment. Its
+geometry and factory are checked independently of the newer native cohort.
+
+CPU tests exercise signed merges through the native training, RAW export and
+response callbacks on a small in-memory model. An additional branch check
+used Warm Sunset at updates 1 and 3, native rank-4 LoRAs on 47 text and
+connector projections, with strengths −0.4 and +1.1. On eight seeded input
+rows per projection, the maximum absolute difference from the original signed
+sum was 3.73 × 10⁻⁹. These measurements cover projection math and the CPU
+response path. Full audiovisual replay of a merged file still needs a
+qualified native GPU run.

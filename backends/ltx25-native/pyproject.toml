@@ -9,6 +9,7 @@ description = "Owner-injected native LTX2.5 execution with the current ParticleG
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
 dependencies = [
+ "particle-slider-merging>=0.2,<0.3",
  "particle-sliders-core @ git+https://github.com/HyperGAN/particle-sliders.git@ec1161f5d74481be3540cb0dfa63d0e8f8b54e90#subdirectory=packages/particle-sliders-core",
  "particlegan==0.11.1", "torch==2.9.1",
  "diffusers @ git+https://github.com/huggingface/diffusers.git@35087a644038eb531f48581708d4763044cb4852",
@@ -31,3 +32,6 @@ ps_ltx25_native = ["*.json", "model-configs/*.json", "model-configs/*/*.json"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+[project.entry-points."particle_sliders.merge_backends"]
+"ltx-2.5" = "ps_ltx25_execution.merge:merge"
