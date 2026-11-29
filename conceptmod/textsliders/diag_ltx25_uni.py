@@ -53,6 +53,7 @@ from conceptmod.textsliders.ltx25_uni import (
     velocity_pair,
 )
 from conceptmod.textsliders.train_lora_ltx25 import (
+    artifact_name,
     build_backend,
     load_slider_rows,
 )
@@ -348,6 +349,7 @@ def run_diag(
     args: argparse.Namespace,
     backend: LTX25Backend | None = None,
 ) -> dict[str, Any]:
+    name = artifact_name(getattr(args, "name", "ltx25-uni-diag"))
     rows = load_slider_rows(args.prompts_file, getattr(args, "attributes", "") or "")
     cap = getattr(args, "max_rows", None)
     if cap is None:
@@ -393,7 +395,6 @@ def run_diag(
         )
     save_dir = Path(args.save_dir or f"models/{getattr(args, 'name', 'ltx25-uni-diag')}")
     save_dir.mkdir(parents=True, exist_ok=True)
-    name = getattr(args, "name", "ltx25-uni-diag")
     path = save_dir / f"{name}_diag.json"
     path.write_text(json.dumps(summary, indent=2))
     print(format_diag_table(summary))

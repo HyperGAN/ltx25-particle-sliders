@@ -562,7 +562,10 @@ def test_dummy_train_writes_mp4s_at_minus_one_to_one(tmp_path):
     assert any("scale1.mp4" in n for n in mp4s)
     for path in samples.glob("*.mp4"):
         assert path.stat().st_size > 0
-        assert b"ftyp" in path.read_bytes()[:32]
+        import av
+        with av.open(str(path)) as clip:
+            assert len(list(clip.decode(video=0))) == 2
+            assert len(clip.streams.audio) == 1
 
 
 def test_load_ltx_lora_roundtrip_and_steps_zero(tmp_path):
@@ -951,3 +954,99 @@ def test_te_attn_selector_skips_early_layers_and_audio_connectors():
     assert is_video_connector_linear("video_mix")
     assert not is_video_connector_linear("audio_mix")
     assert not is_video_connector_linear("audio_attn.to_q")
+
+
+@pytest.mark.parametrize("failure", ["partial", "missing"])
+def test_sample_encoder_failure_keeps_previous_clip(tmp_path, monkeypatch, failure):
+    from diffusers.utils import export_utils
+    from conceptmod.textsliders.train_lora_ltx25 import write_ltx_sample_mp4
+
+    path = tmp_path / "sample.mp4"
+    path.write_bytes(b"previous completed clip")
+    def encoder(frames, *, output_path, **kwargs):
+        if failure == "partial":
+            Path(output_path).write_bytes(b"incomplete")
+            raise RuntimeError("encoder stopped")
+    monkeypatch.setattr(export_utils, "encode_video", encoder, raising=False)
+    with pytest.raises(RuntimeError):
+        write_ltx_sample_mp4(path, [], fps=24)
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.read_bytes() == b"previous completed clip"
+
+
+def test_grid_preserves_explicit_seed_batched_audio_and_colliding_slugs(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+    from diffusers.utils import export_utils
+    from conceptmod.textsliders.train_lora_ltx25 import emit_ltx_samples
+
+    def generate(prompt, *, scale, seed, **kwargs):
+        assert seed == 0
+        return dict(videos=np.zeros((1, 2, 8, 8, 3)), audio=torch.ones(1, 2, 32), sampling_rate=16000)
+    def encode(frames, *, audio, output_path, **kwargs):
+        assert frames.shape == (2, 8, 8, 3)
+        assert audio.shape == (2, 32)
+        Path(output_path).write_bytes(b"encoded")
+    monkeypatch.setattr(export_utils, "encode_video", encode, raising=False)
+    args = parse_args(["--dummy", "--seed", "19", "--sample_seed", "0", "--sample_scales=1,1.0000001"])
+    rows = [{"target": "Red light"}, {"target": "Red-light"}]
+    records = emit_ltx_samples(SimpleNamespace(generate_t2v=generate), args, tmp_path, rows)
+    assert len({record["path"] for record in records}) == 4
+    assert all(record["seed"] == 0 for record in records)
+
+
+def test_failed_grid_rerun_preserves_complete_original_panel(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from diffusers.utils import export_utils
+    from conceptmod.textsliders.train_lora_ltx25 import emit_ltx_samples
+
+    outputs = iter([b"old off", b"old on", b"replacement off", None])
+    def encode(frames, *, output_path, **kwargs):
+        data = next(outputs)
+        if data is None:
+            raise RuntimeError("replacement clip failed")
+        Path(output_path).write_bytes(data)
+    monkeypatch.setattr(export_utils, "encode_video", encode, raising=False)
+    backend = SimpleNamespace(generate_t2v=lambda *a, **kw: {"videos": [torch.zeros(2, 8, 8, 3)]})
+    args = parse_args(["--dummy", "--sample_scales=0,1"])
+    rows = [{"target": "Red light"}]
+    records = emit_ltx_samples(backend, args, tmp_path, rows)
+    assert [r["path"] for r in records] == ["final_red-light_scale0.mp4", "final_red-light_scale1.mp4"]
+    directory = tmp_path / "samples"
+    before = {p.name: p.read_bytes() for p in directory.iterdir()}
+    with pytest.raises(RuntimeError, match="replacement clip failed"):
+        emit_ltx_samples(backend, args, tmp_path, rows)
+    assert {p.name: p.read_bytes() for p in directory.iterdir()} == before
+
+@pytest.mark.parametrize("diagnostic", [False, True])
+def test_unsafe_export_name_refuses_before_backend_setup(tmp_path, diagnostic):
+    args = parse_args(["--name", "../escape", "--save_dir", str(tmp_path)])
+    with pytest.raises(ValueError, match="filename component"):
+        (run_diag if diagnostic else train)(args)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_failed_training_rerun_preserves_weights_and_receipts(tmp_path, monkeypatch):
+    import hashlib
+    from diffusers.utils import export_utils
+
+    args = parse_args(["--dummy", "--name", "test", "--steps", "1", "--save_dir", str(tmp_path),
+                       "--sample_scales=1", "--sample_max_rows", "1"])
+    sidecar = train(args)
+    weights = tmp_path / sidecar["weights"]["name"]
+    assert hashlib.sha256(weights.read_bytes()).hexdigest() == sidecar["weights"]["sha256"]
+    assert json.loads((tmp_path / "samples/final_meta.json").read_text())["weights"] == sidecar["weights"]
+    previous = {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    def failed_encoder(*args, **kwargs):
+        raise RuntimeError("sample failed")
+    monkeypatch.setattr(export_utils, "encode_video", failed_encoder)
+    args.steps = 2
+    with pytest.raises(RuntimeError, match="sample failed"):
+        train(args)
+    assert {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == previous
+
+    args.no_sample = True
+    next_sidecar = train(args)
+    assert "sample_grid" not in next_sidecar
+    assert not (tmp_path / "samples/final_meta.json").exists()
+    assert weights.is_file()

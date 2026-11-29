@@ -16,8 +16,14 @@ Hold is PRE-connector, ``non_concept``. Sample scales include
 from __future__ import annotations
 
 import argparse
+from collections import Counter
+from contextlib import contextmanager
+import fcntl
+import hashlib
 import json
+import os
 import sys
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 import torch
@@ -490,41 +496,18 @@ def _slug(text: str) -> str:
 
 
 def write_ltx_sample_mp4(path: Path, frames, *, fps: float, audio=None, sampling_rate=None) -> None:
+    from diffusers.utils.export_utils import encode_video
+
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        from diffusers.utils.export_utils import encode_video
-
-        encode_video(
-            frames,
-            fps=float(fps),
-            output_path=str(path),
-            audio=audio,
-            audio_sample_rate=sampling_rate,
-        )
-        if path.is_file() and path.stat().st_size > 0:
-            return
-    except Exception:
-        pass
-    payload = _frames_payload(frames)
-    header = b"\x00\x00\x00\x18ftypisom\x00\x00\x00\x00isomiso2"
-    path.write_bytes(header + payload)
-
-
-def _frames_payload(frames) -> bytes:
-    if frames is None:
-        return b"dummy-t2v"
-    video = frames
-    if isinstance(frames, (list, tuple)):
-        video = frames[0] if frames else None
-    if video is None:
-        return b"dummy-t2v"
-    if hasattr(video, "detach"):
-        video = video.detach().cpu().contiguous().numpy()
-    try:
-        return bytes(memoryview(video.reshape(-1)[:4096])) + str(getattr(video, "shape", "")).encode()
-    except Exception:
-        return str(video).encode()[:4096]
+    # A failed encoder can leave partial bytes. Only publish its completed output.
+    with TemporaryDirectory(dir=path.parent) as staging:
+        encoded = Path(staging) / path.name
+        encode_video(frames, fps=float(fps), output_path=str(encoded),
+                     audio=audio, audio_sample_rate=sampling_rate)
+        if not encoded.is_file() or not encoded.stat().st_size:
+            raise RuntimeError(f"encoder returned without an MP4 for {path.name}")
+        encoded.replace(path)
 
 
 def emit_ltx_samples(
@@ -533,6 +516,36 @@ def emit_ltx_samples(
     save_dir: Path,
     rows: list[dict],
 ) -> list[dict]:
+    save_dir = Path(save_dir)
+    save_dir.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=save_dir) as temp:
+        staging = Path(temp)
+        records = _render_sample_grid(backend, args, staging, rows)
+        with _publication_lock(save_dir):
+            _publish_sample_grid(staging, save_dir / "samples", records)
+    return records
+
+
+@contextmanager
+def _publication_lock(save_dir):
+    directory = os.open(save_dir, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(directory)
+
+
+def _publish_sample_grid(staging, out_dir, records):
+    out_dir.mkdir(exist_ok=True)
+    manifest = out_dir / "final_meta.json"
+    manifest.unlink(missing_ok=True)
+    for record in records:
+        (staging / record["path"]).replace(out_dir / record["path"])
+    (staging / manifest.name).replace(manifest)
+
+
+def _render_sample_grid(backend, args, out_dir, rows, *, weights=None):
     scales = parse_sample_scales(getattr(args, "sample_scales", DEFAULT_SAMPLE_SCALES_TEXT))
     prompts = sample_prompts_from_rows(rows, getattr(args, "sample_max_rows", None))
     frames = ltx_num_frames(int(getattr(args, "sample_num_frames", DEFAULT_NUM_FRAMES)))
@@ -540,12 +553,14 @@ def emit_ltx_samples(
         int(getattr(args, "sample_height", DEFAULT_SAMPLE_HEIGHT)),
         int(getattr(args, "sample_width", DEFAULT_SAMPLE_WIDTH)),
     )
-    seed = int(getattr(args, "sample_seed", None) or args.seed)
-    out_dir = Path(save_dir) / "samples"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    sample_seed = getattr(args, "sample_seed", None)
+    seed = int(args.seed if sample_seed is None else sample_seed)
+    scale_tags = [f"{scale:g}".replace("-", "m") for scale in scales]
+    names = [[f"final_{_slug(prompt)}_scale{tag}.mp4" for tag in scale_tags] for prompt in prompts]
+    counts = Counter(name for group in names for name in group)
     records: list[dict] = []
-    for prompt in prompts:
-        for scale in scales:
+    for prompt_index, prompt in enumerate(prompts):
+        for scale_index, scale in enumerate(scales):
             result = backend.generate_t2v(
                 prompt,
                 scale=float(scale),
@@ -556,16 +571,24 @@ def emit_ltx_samples(
             )
             videos = result.get("videos")
             video = videos[0] if isinstance(videos, (list, tuple)) and videos else videos
-            scale_tag = f"{scale:g}".replace("-", "m")
-            name = f"final_{_slug(prompt)}_scale{scale_tag}.mp4"
+            if getattr(video, "ndim", None) == 5:
+                video = video[0]  # Native output_type="np" includes the batch dimension.
+            name = names[prompt_index][scale_index]
+            if counts[name] > 1:
+                name = f"p{prompt_index}-s{scale_index}_{name}"
             path = out_dir / name
+            audio = result.get("audio")
+            if isinstance(audio, (list, tuple)):
+                audio = audio[0] if audio else None
+            elif isinstance(audio, torch.Tensor) and audio.ndim == 3:
+                audio = audio[0]  # Native [batch, channels, samples] from the vocoder.
+            if isinstance(audio, torch.Tensor):
+                audio = audio.detach().float().cpu()
             write_ltx_sample_mp4(
                 path,
                 video,
                 fps=LTX_FPS,
-                audio=(result.get("audio") or [None])[0]
-                if isinstance(result.get("audio"), (list, tuple))
-                else result.get("audio"),
+                audio=audio,
                 sampling_rate=result.get("sampling_rate"),
             )
             records.append({
@@ -605,14 +628,22 @@ def emit_ltx_samples(
         "infer_caption": "neu",
         "samples": records,
     }
+    if weights is not None:
+        payload["weights"] = weights
     (out_dir / "final_meta.json").write_text(json.dumps(payload, indent=2))
     if not records:
         raise RuntimeError("LTX-2.5 sample grid is empty")
-    print(f"wrote {len(records)} t2v clips under {out_dir}")
     return records
 
 
+def artifact_name(name):
+    if not name.strip() or name in (".", "..") or Path(name).name != name or "\x00" in name:
+        raise ValueError("slider name must be one filename component; use --save_dir for its directory")
+    return name
+
+
 def train(args: argparse.Namespace, backend: LTX25Backend | None = None) -> dict:
+    artifact_name(args.name)
     rows = load_slider_rows(args.prompts_file, args.attributes)
     backend = backend or build_backend(args)
     loaded_lora = None
@@ -745,26 +776,48 @@ def train(args: argparse.Namespace, backend: LTX25Backend | None = None) -> dict
     save_dir = Path(args.save_dir or f"models/{args.name}")
     save_dir.mkdir(parents=True, exist_ok=True)
     sidecar_path = save_dir / f"{args.name}_last.json"
-    backend.save_trained(str(save_dir / f"{args.name}_lora"))
-    sample_records = []
-    if not getattr(args, "no_sample", False):
-        sample_records = emit_ltx_samples(backend, args, save_dir, rows)
-        scales = parse_sample_scales(getattr(args, "sample_scales", DEFAULT_SAMPLE_SCALES_TEXT))
-        sidecar["sample_grid"] = {
-            "method": "t2v_lora_ltx25",
-            "scales": scales,
-            "guidance": 1.0,
-            "stg_scale": 0.0,
-            "modality_scale": DISTILLED_MODALITY_SCALE,
-            "sigmas": list(DISTILLED_SIGMA_VALUES) if is_distilled_subfolder(args.transformer_subfolder) else None,
-            "num_frames": 2 if args.dummy else ltx_num_frames(int(args.sample_num_frames)),
-            "height": 8 if args.dummy else int(args.sample_height),
-            "width": 8 if args.dummy else int(args.sample_width),
-            "decoder": "conv_vae",
-            "infer_caption": "neu",
-            "n": len(sample_records),
-        }
-    sidecar_path.write_text(json.dumps(sidecar, indent=2))
+    with TemporaryDirectory(dir=save_dir) as temp:
+        staging = Path(temp)
+        weights_path = staging / f"{args.name}_lora.safetensors"
+        backend.save_trained(str(staging / f"{args.name}_lora"))
+        with weights_path.open("rb") as stream:
+            fingerprint = hashlib.sha256()
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                fingerprint.update(chunk)
+        sidecar["weights"] = {"name": weights_path.name, "sha256": fingerprint.hexdigest()}
+        sample_records = []
+        if not getattr(args, "no_sample", False):
+            sample_records = _render_sample_grid(backend, args, staging, rows, weights=sidecar["weights"])
+            scales = parse_sample_scales(getattr(args, "sample_scales", DEFAULT_SAMPLE_SCALES_TEXT))
+            sidecar["sample_grid"] = {
+                "method": "t2v_lora_ltx25",
+                "scales": scales,
+                "guidance": 1.0,
+                "stg_scale": 0.0,
+                "modality_scale": DISTILLED_MODALITY_SCALE,
+                "sigmas": list(DISTILLED_SIGMA_VALUES) if is_distilled_subfolder(args.transformer_subfolder) else None,
+                "num_frames": 2 if args.dummy else ltx_num_frames(int(args.sample_num_frames)),
+                "height": 8 if args.dummy else int(args.sample_height),
+                "width": 8 if args.dummy else int(args.sample_width),
+                "decoder": "conv_vae",
+                "infer_caption": "neu",
+                "n": len(sample_records),
+            }
+        staged_sidecar = staging / sidecar_path.name
+        staged_sidecar.write_text(json.dumps(sidecar, indent=2))
+        with _publication_lock(save_dir):
+            sidecar_path.unlink(missing_ok=True)
+            grid_manifest = save_dir / "samples" / "final_meta.json"
+            if sample_records:
+                grid_manifest.unlink(missing_ok=True)
+            elif grid_manifest.is_file():
+                old_weights = json.loads(grid_manifest.read_text()).get("weights")
+                if old_weights is None or old_weights.get("name") == weights_path.name:
+                    grid_manifest.unlink()
+            weights_path.replace(save_dir / weights_path.name)
+            if sample_records:
+                _publish_sample_grid(staging, save_dir / "samples", sample_records)
+            staged_sidecar.replace(sidecar_path)
     print(f"wrote {sidecar_path}")
     return sidecar
 

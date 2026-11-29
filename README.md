@@ -12,5 +12,9 @@ context critic while presenting each kernel offset to stock DualNorm.
 Use the [original checkout](https://github.com/HyperGAN/ltx25-particle-sliders/tree/ffc51b2df3c0644c6cd763fda8cb43f55c59436b)
 for earlier FULL and RAW artifacts and their measured rates.
 
+The legacy UNI trainer publishes its sample grid with the Diffusers MP4 encoder
+and PyAV. Its training receipt and grid manifest record the SHA256 of the
+exported LoRA. Use `--no_sample` for a weights-only run.
+
 The [original source publication](https://github.com/HyperGAN/ltx25-particle-sliders/blob/ffc51b2df3c0644c6cd763fda8cb43f55c59436b/README.md) records the extracted UNI
 implementation, its license and its original CPU and packaging checks.
