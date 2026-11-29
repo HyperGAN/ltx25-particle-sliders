@@ -218,8 +218,10 @@ def render_latents(artifact, *, admission, options, prompt, seed=7, strength=1.,
     from .storage import ScopedOriginalLoader
     local_options(options)
     raw_identity = record(artifact)
-    packet = read_inference(artifact)
-    if packet["specification"]["configuration"]["geometry"] != GEOMETRY:
+    from particle_slider_merging.union import is_union
+    merged = is_union(artifact)
+    packet = None if merged else read_inference(artifact)
+    if packet is not None and packet["specification"]["configuration"]["geometry"] != GEOMETRY:
         raise ValueError("the captured full17-frame768x512 RAW geometry is required before construction")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
@@ -230,9 +232,14 @@ def render_latents(artifact, *, admission, options, prompt, seed=7, strength=1.,
             check()
             storage = ScopedOriginalLoader(options["model_dir"])
             with storage:
-                session = open_inference(packet, backend=NATIVE_BACKEND, options=options,
-                                         strength=strength, operation="render", output_type="latent",
-                                         native_request=dict(prompt=prompt))
+                request = dict(options=options, strength=strength, operation="render",
+                               output_type="latent", native_request=dict(prompt=prompt))
+                if merged:
+                    from .merge import open_merged
+                    session = open_merged(artifact, required_geometry=GEOMETRY,
+                                          required_backend=NATIVE_BACKEND.name, **request)
+                else:
+                    session = open_inference(packet, backend=NATIVE_BACKEND, **request)
             values = [cell.cell_contents for cell in (session.binding.close.__closure__ or ())]
             owners = [value for value in values if type(value) is NativeRuntime]
             if len(owners) != 1 or session.selection != "raw":
@@ -261,6 +268,8 @@ def render_latents(artifact, *, admission, options, prompt, seed=7, strength=1.,
                           producer_source=record(__file__), captured_factory=validate_factory(),
                           actual_construction=construction, new_training_or_teacher_calls=0,
                           returned_latents_used_as_decode_input=False, fit_or_bitwise_equivalence_claim=False)
+            if merged:
+                result["merge"] = session.manifest["origin"]
             check()
         except BaseException as error:
             primary = error
