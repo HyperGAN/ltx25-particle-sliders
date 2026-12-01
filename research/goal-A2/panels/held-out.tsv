@@ -1,0 +1,13 @@
+id	concept	group	speech	render_seed	prompt
+hs1	smile	people	no	801	A librarian looks toward the viewer above the edge of a gray scarf. A distant cart squeaks.
+hs2	smile	people	yes	802	A cyclist at a trailhead faces the camera and says "ready". Wind brushes the trees.
+hs3	smile	people	no	803	A tailor pauses with a tape measure and lifts her eyes to the lens. Scissors close on the desk.
+hs4	smile	scene	no	804	At a ferry landing a ticket seller stands in the open booth, his face clear. The camera stays level. A bell rings.
+hs5	smile	scene	no	805	A greenhouse aisle frames a gardener lifting a seed tray, face visible. Water patters on glass.
+hs6	smile	scene	yes	806	A muralist stands beside a half-painted wall and says "blue". Both the artist's face and the mural remain in shot.
+hc1	chiaroscuro	people	no	811	A glazier inspects a clear pane in a room lit evenly by a skylight. A faint scraping sound continues.
+hc2	chiaroscuro	people	yes	812	A presenter beside a plaster cast says "look". Soft overhead lighting shows the folds of the cast.
+hc3	chiaroscuro	people	no	813	A cook polishes a steel ladle in a softly lit kitchen. Water runs behind her.
+hc4	chiaroscuro	scene	no	814	An empty tram shelter sits beside wet paving in gray daylight. A slow push reveals a metal bench. A tram rumbles offscreen.
+hc5	chiaroscuro	scene	no	815	White ceramic vases line a shelf under diffuse light. The camera drifts past and a distant door shuts.
+hc6	chiaroscuro	scene	no	816	A narrow bridge crosses a stream beneath a clouded sky. The camera holds its framing. Leaves scrape the railing.

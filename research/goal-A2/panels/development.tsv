@@ -1,0 +1,13 @@
+id	concept	group	speech	render_seed	prompt
+ds1	smile	people	no	701	An adult in a striped sweater looks up from a book. Rain taps the window. Their face is visible throughout.
+ds2	smile	people	yes	702	A mechanic faces the lens and says "done" beside an idle bicycle. A fan hums.
+ds3	smile	people	no	703	A baker glances at the camera while folding a towel. A mixing bowl clinks nearby.
+ds4	smile	scene	no	704	A florist stands at a stall full of tulips. The camera passes the flowers and keeps the florist's face in view. Footsteps continue.
+ds5	smile	scene	yes	705	In a quiet station a conductor looks toward the camera and says "here". The station clock ticks behind her.
+ds6	smile	scene	no	706	A potter in a bright workshop holds up a small bowl. The potter's face and the shelf stay in frame. The wheel hums.
+dc1	chiaroscuro	people	no	711	A mapmaker leans over a flat chart in an evenly lit reading room. Paper rustles.
+dc2	chiaroscuro	people	yes	712	A guide sets down a lantern in a white hallway and says "wait". The camera holds on his face.
+dc3	chiaroscuro	people	no	713	A violinist lowers her bow in a rehearsal room with soft ceiling lights. A string rings.
+dc4	chiaroscuro	scene	no	714	An open stone courtyard with a fountain in diffuse morning light. The shot pans slowly. Water trickles.
+dc5	chiaroscuro	scene	no	715	A row of wooden stools beside a tiled counter under even light. The camera slides sideways. A refrigerator hums.
+dc6	chiaroscuro	scene	no	716	A folded sail lies on a dock in overcast daylight. A rope sways slightly and waves lap.

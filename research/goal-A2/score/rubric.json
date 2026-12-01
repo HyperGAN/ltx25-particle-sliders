@@ -1,0 +1,18 @@
+{
+  "protocol": "A2-AV-1",
+  "frame_numbers": [1, 9, 17],
+  "visual_model": "typesafe/jev-1.14",
+  "audio_model": "cloudflare/clef-omni",
+  "concept": {
+    "smile": "How clearly does the visible person's face convey a joyful smile? Judge mouth and cheek expression.",
+    "chiaroscuro": "How clearly does the scene convey strong directional light against deep shadows? Judge modeled light across the frame."
+  },
+  "strength_anchors": ["absent", "weak", "clear", "pronounced"],
+  "damage": "How much accidental damage did the edit introduce? Exclude the intended edit. Consider duplication, missing parts, fused anatomy, collage, incoherent texture and lost scene structure.",
+  "frame_checks": ["unusable_frame", "collage", "duplicated_subject", "broken_anatomy", "incoherent_texture"],
+  "temporal_damage": "Do the first and last frames have an unintended discontinuity in identity, layout or lighting within this shot? Low means continuous. Ignore plausible camera or subject motion.",
+  "sound_change": "Did the soundtrack change character between the first and second excerpt? Rate changes in voice, music, background and sound events, ignoring the separating pause. Low means unchanged.",
+  "audio_controls": "Compare ON with matched OFF and against a second OFF render seed on the same prompt. Require both stereo-channel RMS dB differences and soundtrack change to stay within the OFF-to-OFF differences. On speech prompts require identical nonempty normalized Whisper transcripts on OFF and ON.",
+  "off_exactness": "Compare hashes of all 17 decoded RGB frames and the complete decoded stereo PCM at strength zero versus the independent base sampler and a same-seed base repeat. Any mismatch is unmeasured pending a preregistered numeric replay tolerance.",
+  "calibration": "Each instrument must strictly order at least five of six matched known-good and deliberately broken examples. Ties do not separate a pair."
+}
