@@ -27,6 +27,8 @@ def main(argv=None, *, admission=None):
         parser.error("an admitted operation requires its bound session config")
     config = json.loads(args.config.read_text())
     options = config["options"]
+    if not args.arm or args.arm not in config["cohort"]:
+        parser.error("session cohort must identify the registered arm")
     if (options["seed"] != args.seed or options["ema_decay"] is not None
             or config["backend"] != "ltx25_native_video"):
         parser.error("wrong backend, training seed or weight EMA")

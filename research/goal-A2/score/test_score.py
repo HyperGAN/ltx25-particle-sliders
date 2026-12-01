@@ -62,3 +62,20 @@ class OfflineScore(TestCase):
             for r in rows:
                 self.assertTrue(seen.isdisjoint([r["id"], r["prompt"], r["render_seed"]]))
                 seen.update([r["id"], r["prompt"], r["render_seed"]])
+
+    def test_heldout_decision_and_off(self):
+        from copy import deepcopy
+        from qualification import compare, exact_off
+        record = {**self.evaluate(), "effect_zero": 0.0, "effect_half": 0.15, "off_exact": "pass"}
+        base = {seed: {k: dict(record) for k in range(6)} for seed in (1, 2, 3)}
+        arm = deepcopy(base)
+        for rows in arm.values():
+            for row in rows.values():
+                row["effect"] += 0.06
+        self.assertTrue(compare(base, arm, panel="held-out", development_sd=0.02)["passes"])
+        arm[1][0]["audio_pass"] = False
+        self.assertFalse(compare(base, arm, panel="held-out", development_sd=0.02)["passes"])
+        identity = {"decoded_video_sha256": "a", "audio_pcm_sha256": "b"}
+        different = {**identity, "audio_pcm_sha256": "c"}
+        self.assertEqual(exact_off(identity, identity, different), "fail")
+        self.assertEqual(exact_off(identity, different, identity), "unmeasured")
