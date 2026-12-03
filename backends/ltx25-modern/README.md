@@ -1,7 +1,7 @@
 # LTX 2.5 CPU preview
 
-The isolated CPU preview uses Particle Sliders core 0.15.2 and stock
-ParticleGAN 0.11.1, with explicit HNDL 0.10.0 and the pinned HyperGAN
+The isolated CPU preview uses Particle Sliders core 0.16.0 and stock
+ParticleGAN 0.16.0 with Unified v17, explicit HNDL 0.10.0 and the pinned HyperGAN
 builder. It verifies installed package sources before opening a preview.
 Training, exact checkpoint resume and inference use RAW weights.
 

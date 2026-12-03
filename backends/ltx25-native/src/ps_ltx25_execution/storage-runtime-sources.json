@@ -1,18 +1,18 @@
 {
   "schema": "H3-private-saved-tensor-composition-pinned-Torch-Source-v1",
-  "torch_version": "2.9.1+cu128",
+  "torch_version": "2.13.0+cu130",
   "files": {
     "autograd/graph.py": {
-      "bytes": 31023,
-      "sha256": "d3932ba138b5a274a359eb94dcd399e18ecd310144390382f4b665b0f3b642df"
+      "bytes": 37374,
+      "sha256": "0b7eed250389a0312e365f539bd3f745e9cc1a4c1aac2d341a8d18a9302ee8f6"
     },
     "utils/checkpoint.py": {
-      "bytes": 68879,
-      "sha256": "431b229da53972d79bed7e5dbfb6ace2922fff30192ea103208f484e59490f23"
+      "bytes": 75752,
+      "sha256": "eab49639231cc989d65c04212923eef0ade4aa059b68bcabfe2819007f34e69f"
     },
     "_C/_autograd.pyi": {
-      "bytes": 4839,
-      "sha256": "22d6ebfe80991b9a50b6e408d868dcb0598b37a27acd3b7f13249dec0e1976a1"
+      "bytes": 5737,
+      "sha256": "d2959a593cf79d12dbff3f457c322908d72a82b0c01293d2f5b8649f6773f65b"
     }
   }
 }

@@ -97,9 +97,13 @@ def test_native_factory_full_replay_and_raw(tmp_path):
     options["cache_index_sha256"] = write_cache(cache, runtime, options)
     config = SessionConfig(BACKEND_NAME, "tiny-native-replay", **options)
     with open_training(config, runtime=runtime) as session:
-        groups = [group["dualnorm_convolution"] for group in session.game.opt_d.param_groups
-                  if "dualnorm_convolution" in group]
-        assert sorted(tuple(group["kernel_size"]) for group in groups) == [(1, 3), (9, 3), (9, 3)]
+        assert session.game.recipe.critic_formulation == "unified_v17"
+        assert session.game.recipe.optimizer_family == "unified_v17_equil"
+        assert session.game.recipe.ema_decay == 0.0
+        critic = session.game.critic
+        assert [module.kernel.kernel_size for module in (critic.context, critic.field, critic.temporal)] == [
+            (1, 3), (9, 3), (9, 3),
+        ]
         assert torch.count_nonzero(session.game.network.branches[0].up.weight) == 0
         session.step()
         before = session.checkpoint(tmp_path / "full.pt")

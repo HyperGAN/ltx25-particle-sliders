@@ -53,7 +53,7 @@ def storage_sources():
             raise ValueError("exact original native implementation required: " + module)
         result[key] = pin
     result["execution_frozen_storage"] = record(ROOT / "frozen_storage_official.py")
-    if result["execution_frozen_storage"]["sha256"] != "ce0547cd98ace714c6091e8a0720e21d7cdb67a8f64f31902bc7a380d6ea02bf":
+    if result["execution_frozen_storage"]["sha256"] != "3630dfc61cc00c19158262be8488bae0616bc12356944e836472edb3c35aa36a":
         raise ValueError("captured official-hook storage helper differs")
     result["execution_Torch_companion"] = record(ROOT / "storage-runtime-sources.json")
     result["original_checkpoint_helper"] = record(ROOT / "checkpointing.py")
