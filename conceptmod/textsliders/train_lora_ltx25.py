@@ -21,10 +21,13 @@ from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
+import math
 import os
+from pathlib import Path
+import re
+import shutil
 import sys
 from tempfile import TemporaryDirectory
-from pathlib import Path
 
 import torch
 import yaml
@@ -96,6 +99,7 @@ from conceptmod.textsliders.ltx25_uni import (
 
 DEFAULT_PROMPTS = Path(__file__).resolve().parent / "data" / "prompts-ltx25-smile.yaml"
 DEFAULT_CONFIG = Path(__file__).resolve().parent / "data" / "config-ltx25.yaml"
+FIT_CHECKPOINT_SCHEMA = "ltx25-uni-fit-v1"
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -168,6 +172,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="non_concept (default) pins every plus token that is not a concept word.",
     )
     p.add_argument("--save_dir", type=str, default=None)
+    p.add_argument(
+        "--replay_samples",
+        type=Path,
+        help="Render the saved UNI sample panel from a fit.json checkpoint without fitting.",
+    )
     p.add_argument(
         "--load_ltx_lora",
         type=str,
@@ -252,8 +261,8 @@ def load_slider_rows(prompts_file: str, cli_attributes: str) -> list[dict]:
 
 def parse_sample_scales(text: str) -> list[float]:
     scales = [float(x) for x in str(text).split(",") if str(x).strip()]
-    if not scales:
-        raise ValueError(" --sample_scales is empty")
+    if not scales or not all(math.isfinite(scale) for scale in scales):
+        raise ValueError("--sample_scales requires a nonempty list of finite strengths")
     return scales
 
 
@@ -276,6 +285,7 @@ def build_backend(args: argparse.Namespace) -> LTX25Backend:
     te_last_n = int(getattr(args, "te_last_n", DEFAULT_TE_LAST_N))
     kwargs = dict(
         model_id=args.model_id,
+        model_revision=getattr(args, "model_revision", None),
         transformer_subfolder=args.transformer_subfolder,
         lora_rank=args.rank,
         lora_alpha=args.alpha,
@@ -520,7 +530,7 @@ def emit_ltx_samples(
     save_dir.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=save_dir) as temp:
         staging = Path(temp)
-        records = _render_sample_grid(backend, args, staging, rows)
+        records = _render_sample_grid(backend.generate_t2v, staging, _sample_plan(args, rows))
         with _publication_lock(save_dir):
             _publish_sample_grid(staging, save_dir / "samples", records)
     return records
@@ -545,7 +555,24 @@ def _publish_sample_grid(staging, out_dir, records):
     (staging / manifest.name).replace(manifest)
 
 
-def _render_sample_grid(backend, args, out_dir, rows, *, weights=None):
+def _sampler_settings(transformer_subfolder, dummy):
+    settings = {
+        "guidance": 1.0,
+        "stg_scale": 0.0,
+        "modality_scale": DISTILLED_MODALITY_SCALE,
+        "decoder": "conv_vae",
+        "prompt_enhancer": False,
+        "fps": LTX_FPS,
+    }
+    if is_distilled_subfolder(transformer_subfolder):
+        settings["sigmas"] = list(DISTILLED_SIGMA_VALUES) if dummy else distilled_sigmas()
+    else:
+        settings.update(sigmas=None, num_inference_steps=SFT_NUM_INFERENCE_STEPS,
+                        **sft_scheduler_overrides())
+    return settings
+
+
+def _sample_plan(args, rows):
     scales = parse_sample_scales(getattr(args, "sample_scales", DEFAULT_SAMPLE_SCALES_TEXT))
     prompts = sample_prompts_from_rows(rows, getattr(args, "sample_max_rows", None))
     frames = ltx_num_frames(int(getattr(args, "sample_num_frames", DEFAULT_NUM_FRAMES)))
@@ -555,81 +582,117 @@ def _render_sample_grid(backend, args, out_dir, rows, *, weights=None):
     )
     sample_seed = getattr(args, "sample_seed", None)
     seed = int(args.seed if sample_seed is None else sample_seed)
+    return {
+        "prompts": prompts,
+        "scales": scales,
+        "seed": seed,
+        "num_frames": 2 if args.dummy else frames,
+        "height": 8 if args.dummy else height,
+        "width": 8 if args.dummy else width,
+        "dummy": bool(args.dummy),
+        "sampler": _sampler_settings(
+            getattr(args, "transformer_subfolder", DEFAULT_TRANSFORMER_SUBFOLDER), args.dummy,
+        ),
+    }
+
+
+def _grid_metadata(plan):
+    return {
+        **{key: value for key, value in plan.items() if key != "sampler"},
+        **plan["sampler"],
+        "infer_caption": "neu",
+    }
+
+
+def _encode_sample(generate, path, plan, prompt, scale):
+    dummy = plan["dummy"]
+    result = generate(
+        prompt, scale=scale, seed=plan["seed"],
+        num_frames=None if dummy else plan["num_frames"],
+        height=None if dummy else plan["height"],
+        width=None if dummy else plan["width"],
+    )
+    videos = result.get("videos")
+    video = videos[0] if isinstance(videos, (list, tuple)) and videos else videos
+    if getattr(video, "ndim", None) == 5:
+        video = video[0]
+    audio = result.get("audio")
+    if isinstance(audio, (list, tuple)):
+        audio = audio[0] if audio else None
+    elif isinstance(audio, torch.Tensor) and audio.ndim == 3:
+        audio = audio[0]
+    if isinstance(audio, torch.Tensor):
+        audio = audio.detach().float().cpu()
+    write_ltx_sample_mp4(
+        path, video, fps=plan["sampler"]["fps"], audio=audio,
+        sampling_rate=result.get("sampling_rate"),
+    )
+    return {
+        "prompt": prompt, "scale": scale, "path": path.name, "seed": plan["seed"],
+        **plan["sampler"],
+        "num_frames": int(result.get("num_frames") or plan["num_frames"]),
+        "height": int(result.get("height") or plan["height"]),
+        "width": int(result.get("width") or plan["width"]),
+        "dummy": dummy,
+    }
+
+
+def _checkpointed_sample(generate, path, plan, prompt, scale, directory):
+    media = directory / path.name
+    receipt = directory / "clip.json"
+    if not directory.exists():
+        with TemporaryDirectory(prefix=".pending-", dir=directory.parent) as temp:
+            pending = Path(temp)
+            staged = pending / path.name
+            record = _encode_sample(generate, staged, plan, prompt, scale)
+            record["sha256"] = _digest(staged)
+            (pending / receipt.name).write_text(json.dumps(record, allow_nan=False))
+            for item in (staged, pending / receipt.name, pending):
+                _fsync_path(item)
+            pending.rename(directory)
+        _fsync_path(directory.parent)
+    record = json.loads(receipt.read_text())
+    if (
+        (record["path"], record["prompt"], record["seed"], record["scale"])
+        != (path.name, prompt, plan["seed"], scale)
+        or any(record.get(key) != plan[key] for key in ("num_frames", "height", "width", "dummy"))
+        or any(record.get(key) != value for key, value in plan["sampler"].items())
+    ):
+        raise ValueError("saved LTX clip belongs to a different sample case")
+    shutil.copyfile(media, path)
+    if _digest(path) != record["sha256"]:
+        raise ValueError("saved LTX clip SHA256 differs")
+    return record
+
+
+def _render_sample_grid(generate, out_dir, plan, *, weights=None, checkpoint=None):
+    scales = plan["scales"]
+    prompts = plan["prompts"]
+    clips = None if checkpoint is None else checkpoint.parent / "clips"
+    if clips is not None:
+        clips.mkdir(exist_ok=True)
+        _fsync_path(checkpoint.parent)
     scale_tags = [f"{scale:g}".replace("-", "m") for scale in scales]
     names = [[f"final_{_slug(prompt)}_scale{tag}.mp4" for tag in scale_tags] for prompt in prompts]
     counts = Counter(name for group in names for name in group)
     records: list[dict] = []
     for prompt_index, prompt in enumerate(prompts):
         for scale_index, scale in enumerate(scales):
-            result = backend.generate_t2v(
-                prompt,
-                scale=float(scale),
-                num_frames=None if args.dummy else frames,
-                height=None if args.dummy else height,
-                width=None if args.dummy else width,
-                seed=seed,
-            )
-            videos = result.get("videos")
-            video = videos[0] if isinstance(videos, (list, tuple)) and videos else videos
-            if getattr(video, "ndim", None) == 5:
-                video = video[0]  # Native output_type="np" includes the batch dimension.
             name = names[prompt_index][scale_index]
             if counts[name] > 1:
                 name = f"p{prompt_index}-s{scale_index}_{name}"
             path = out_dir / name
-            audio = result.get("audio")
-            if isinstance(audio, (list, tuple)):
-                audio = audio[0] if audio else None
-            elif isinstance(audio, torch.Tensor) and audio.ndim == 3:
-                audio = audio[0]  # Native [batch, channels, samples] from the vocoder.
-            if isinstance(audio, torch.Tensor):
-                audio = audio.detach().float().cpu()
-            write_ltx_sample_mp4(
-                path,
-                video,
-                fps=LTX_FPS,
-                audio=audio,
-                sampling_rate=result.get("sampling_rate"),
-            )
-            records.append({
-                "prompt": prompt,
-                "scale": float(scale),
-                "path": path.name,
-                "seed": seed,
-                "guidance": 1.0,
-                "stg_scale": 0.0,
-                "modality_scale": DISTILLED_MODALITY_SCALE,
-                "sigmas": (
-                    distilled_sigmas() if not args.dummy else list(DISTILLED_SIGMA_VALUES)
-                ) if is_distilled_subfolder(getattr(args, "transformer_subfolder", DEFAULT_TRANSFORMER_SUBFOLDER)) else None,
-                "num_frames": int(result.get("num_frames") or frames),
-                "height": int(result.get("height") or height),
-                "width": int(result.get("width") or width),
-                "decoder": "conv_vae",
-                "prompt_enhancer": False,
-                "dummy": bool(args.dummy),
-            })
-    payload = {
-        "dummy": bool(args.dummy),
-        "seed": seed,
-        "scales": scales,
-        "prompts": prompts,
-        "guidance": 1.0,
-        "stg_scale": 0.0,
-        "modality_scale": DISTILLED_MODALITY_SCALE,
-        "sigmas": (
-            distilled_sigmas() if not args.dummy else list(DISTILLED_SIGMA_VALUES)
-        ) if is_distilled_subfolder(getattr(args, "transformer_subfolder", DEFAULT_TRANSFORMER_SUBFOLDER)) else None,
-        "num_frames": 2 if args.dummy else frames,
-        "height": 8 if args.dummy else height,
-        "width": 8 if args.dummy else width,
-        "decoder": "conv_vae",
-        "prompt_enhancer": False,
-        "infer_caption": "neu",
-        "samples": records,
-    }
+            if clips is None:
+                record = _encode_sample(generate, path, plan, prompt, scale)
+            else:
+                record = _checkpointed_sample(
+                    generate, path, plan, prompt, scale, clips / f"p{prompt_index}-s{scale_index}",
+                )
+            records.append(record)
+    payload = {**_grid_metadata(plan), "samples": records}
     if weights is not None:
         payload["weights"] = weights
+        payload["fit_checkpoint_sha256"] = checkpoint.parent.name
     (out_dir / "final_meta.json").write_text(json.dumps(payload, indent=2))
     if not records:
         raise RuntimeError("LTX-2.5 sample grid is empty")
@@ -642,10 +705,192 @@ def artifact_name(name):
     return name
 
 
+def _pin_hub_model(args):
+    if args.dummy or Path(args.model_id).is_dir() or getattr(args, "model_revision", None):
+        return
+    from huggingface_hub import hf_hub_download
+
+    config = Path(hf_hub_download(args.model_id, "model_index.json"))
+    revision = config.parent.name
+    if config.parent.parent.name != "snapshots" or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("LTX model_index.json must resolve to a Hub snapshot commit")
+    args.model_revision = revision
+
+
+def _local_model_fingerprint(model_id):
+    root = Path(model_id)
+    if not root.is_dir():
+        return None
+    model_index = (root / "model_index.json").read_bytes()
+    config = json.loads(model_index)
+    components = [root / artifact_name(name) for name, entry in config.items() if isinstance(entry, list)]
+    components.append(root / FULL_TRANSFORMER_SUBFOLDER)
+    files = sorted({path for component in components for path in component.rglob("*") if path.is_file()})
+    fingerprint = hashlib.sha256(model_index)
+    for path in files:
+        stamp = path.stat()
+        stamp_bytes = json.dumps([str(path.relative_to(root)), stamp.st_size, stamp.st_mtime_ns]).encode()
+        fingerprint.update(stamp_bytes)
+    return fingerprint.hexdigest()
+
+
+def _digest(path):
+    fingerprint = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            fingerprint.update(chunk)
+    return fingerprint.hexdigest()
+
+
+def _fsync_path(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _retain_fit_checkpoint(save_dir, weights_path, sidecar, plan, config):
+    receipt = dict(schema=FIT_CHECKPOINT_SCHEMA, fit=sidecar, panel=plan, backend=config)
+    payload = json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False).encode()
+    archive = save_dir / "checkpoints"
+    directory = archive / hashlib.sha256(payload).hexdigest()
+    checkpoint = directory / "fit.json"
+    with _publication_lock(save_dir):
+        archive.mkdir(exist_ok=True)
+        if directory.exists():
+            if checkpoint.read_bytes() != payload or _digest(directory / weights_path.name) != sidecar["weights"]["sha256"]:
+                raise ValueError("saved LTX fit checkpoint differs from its receipt")
+        else:
+            with TemporaryDirectory(prefix=".pending-", dir=archive) as temp:
+                staging = Path(temp)
+                staged_weights = staging / weights_path.name
+                shutil.copyfile(weights_path, staged_weights)
+                if _digest(staged_weights) != sidecar["weights"]["sha256"]:
+                    raise ValueError("LTX fit checkpoint adapter changed before commit")
+                (staging / checkpoint.name).write_bytes(payload)
+                for path in (staged_weights, staging / checkpoint.name, staging):
+                    _fsync_path(path)
+                staging.rename(directory)
+            _fsync_path(archive)
+            _fsync_path(save_dir)
+    return checkpoint
+
+
+def _publish_fit(generate, save_dir, staging, sidecar, *, plan=None, checkpoint=None):
+    weights_name = sidecar["weights"]["name"]
+    sample_records = []
+    if plan is not None:
+        with _publication_lock(checkpoint.parent):
+            sample_records = _render_sample_grid(
+                generate, staging, plan, weights=sidecar["weights"], checkpoint=checkpoint,
+            )
+        sidecar["sample_grid"] = {
+            "method": "t2v_lora_ltx25", **_grid_metadata(plan), "n": len(sample_records),
+        }
+    sidecar_path = save_dir / f"{artifact_name(sidecar['name'])}_last.json"
+    staged_sidecar = staging / sidecar_path.name
+    staged_sidecar.write_text(json.dumps(sidecar, indent=2))
+    with _publication_lock(save_dir):
+        sidecar_path.unlink(missing_ok=True)
+        grid_manifest = save_dir / "samples" / "final_meta.json"
+        if sample_records:
+            grid_manifest.unlink(missing_ok=True)
+        elif grid_manifest.is_file():
+            old_weights = json.loads(grid_manifest.read_text()).get("weights")
+            if old_weights is None or old_weights.get("name") == weights_name:
+                grid_manifest.unlink()
+        (staging / weights_name).replace(save_dir / weights_name)
+        if sample_records:
+            _publish_sample_grid(staging, save_dir / "samples", sample_records)
+        staged_sidecar.replace(sidecar_path)
+    print(f"wrote {sidecar_path}")
+    return sidecar
+
+
+def replay_samples(checkpoint, *, save_dir=None):
+    """Load one committed UNI fit and reuse its ordered paired sample inputs."""
+    from safetensors.torch import load_file
+
+    checkpoint = Path(checkpoint).resolve(strict=True)
+    payload = checkpoint.read_bytes()
+    digest = hashlib.sha256(payload).hexdigest()
+    receipt = json.loads(payload)
+    if receipt.get("schema") != FIT_CHECKPOINT_SCHEMA or checkpoint.parent.name != digest:
+        raise ValueError("LTX fit checkpoint receipt or identifier differs")
+    sidecar, plan = receipt["fit"], receipt["panel"]
+    config = argparse.Namespace(**receipt["backend"])
+    weights_name = artifact_name(sidecar["weights"]["name"])
+    if weights_name != f"{artifact_name(sidecar['name'])}_lora.safetensors":
+        raise ValueError("LTX fit checkpoint records a different adapter filename")
+    if save_dir is None:
+        if checkpoint.parent.parent.name != "checkpoints":
+            raise ValueError("use --save_dir when replaying a relocated LTX checkpoint")
+        save_dir = checkpoint.parents[2]
+    save_dir = Path(save_dir)
+    weights = checkpoint.parent / weights_name
+    if _digest(weights) != sidecar["weights"]["sha256"]:
+        raise ValueError("LTX fit checkpoint adapter SHA256 differs")
+    save_dir.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=save_dir) as temp:
+        staging = Path(temp)
+        staged_weights = staging / weights_name
+        shutil.copyfile(weights, staged_weights)
+        if _digest(staged_weights) != sidecar["weights"]["sha256"]:
+            raise ValueError("LTX fit checkpoint adapter changed during replay setup")
+        backend = None
+
+        def generate(*args, **kwargs):
+            nonlocal backend
+            if backend is None:
+                if config.dummy != plan["dummy"] or _sampler_settings(
+                    config.transformer_subfolder, config.dummy,
+                ) != plan["sampler"]:
+                    raise ValueError("LTX sampler settings differ from the recorded panel")
+                if not config.dummy:
+                    local = _local_model_fingerprint(config.model_id)
+                    if (local != config.local_model_fingerprint
+                            or (local is None and not re.fullmatch(r"[0-9a-f]{40}", config.model_revision or ""))):
+                        raise ValueError("LTX sample replay requires the original model snapshot")
+                backend = build_backend(config)
+                backend.load_trained(str(staged_weights))
+                saved = load_file(staged_weights)
+                loaded = backend.network.state_dict()
+                if saved.keys() != loaded.keys() or any(
+                    not torch.equal(loaded[name].detach().to(device="cpu", dtype=weight.dtype), weight)
+                    for name, weight in saved.items()
+                ):
+                    raise ValueError("LTX sampler did not attach the complete saved adapter")
+            return backend.generate_t2v(*args, **kwargs)
+
+        sidecar["fit_checkpoint_sha256"] = digest
+        return _publish_fit(generate, save_dir, staging, sidecar, plan=plan, checkpoint=checkpoint)
+
+
 def train(args: argparse.Namespace, backend: LTX25Backend | None = None) -> dict:
+    args = argparse.Namespace(**vars(args))
     artifact_name(args.name)
     rows = load_slider_rows(args.prompts_file, args.attributes)
+    plan = None if getattr(args, "no_sample", False) else _sample_plan(args, rows)
+    if plan is not None and backend is None:
+        _pin_hub_model(args)
+        if not args.dummy and Path(args.model_id).is_dir():
+            args.model_id = str(Path(args.model_id).resolve())
     backend = backend or build_backend(args)
+    config = None
+    if plan is not None:
+        config = dict(
+            model_id=backend.model_id, model_revision=backend.model_revision,
+            dummy=backend.dummy, device=str(backend.device), encoder_device=str(backend.encoder_device),
+            transformer_subfolder=backend.transformer_subfolder, recipe=backend.recipe,
+            rank=backend.lora_rank, alpha=backend.lora_alpha, te_last_n=backend.te_last_n,
+            lora_up_init_std=backend.lora_up_init_std,
+            local_model_fingerprint=None if backend.dummy else _local_model_fingerprint(backend.model_id),
+        )
+        if plan["dummy"] != backend.dummy or plan["sampler"] != _sampler_settings(
+            backend.transformer_subfolder, backend.dummy,
+        ):
+            raise ValueError("LTX fit and sample panel require the same model recipe")
     loaded_lora = None
     if getattr(args, "load_ltx_lora", None):
         loaded_lora = backend.load_trained(args.load_ltx_lora)
@@ -698,7 +943,8 @@ def train(args: argparse.Namespace, backend: LTX25Backend | None = None) -> dict
         "name": args.name,
         "backend": "ltx25",
         "model_id": args.model_id,
-        "resolved_model_id": DEFAULT_MODEL,
+        "resolved_model_id": backend.model_id,
+        "model_revision": backend.model_revision,
         "transformer_subfolder": args.transformer_subfolder,
         "transformer_full_fallback": FULL_TRANSFORMER_SUBFOLDER,
         "stack": "ltx2_post_connector_video" if embed else "ltx2_flow_velocity",
@@ -775,55 +1021,29 @@ def train(args: argparse.Namespace, backend: LTX25Backend | None = None) -> dict
     }
     save_dir = Path(args.save_dir or f"models/{args.name}")
     save_dir.mkdir(parents=True, exist_ok=True)
-    sidecar_path = save_dir / f"{args.name}_last.json"
     with TemporaryDirectory(dir=save_dir) as temp:
         staging = Path(temp)
         weights_path = staging / f"{args.name}_lora.safetensors"
         backend.save_trained(str(staging / f"{args.name}_lora"))
-        with weights_path.open("rb") as stream:
-            fingerprint = hashlib.sha256()
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                fingerprint.update(chunk)
-        sidecar["weights"] = {"name": weights_path.name, "sha256": fingerprint.hexdigest()}
-        sample_records = []
-        if not getattr(args, "no_sample", False):
-            sample_records = _render_sample_grid(backend, args, staging, rows, weights=sidecar["weights"])
-            scales = parse_sample_scales(getattr(args, "sample_scales", DEFAULT_SAMPLE_SCALES_TEXT))
-            sidecar["sample_grid"] = {
-                "method": "t2v_lora_ltx25",
-                "scales": scales,
-                "guidance": 1.0,
-                "stg_scale": 0.0,
-                "modality_scale": DISTILLED_MODALITY_SCALE,
-                "sigmas": list(DISTILLED_SIGMA_VALUES) if is_distilled_subfolder(args.transformer_subfolder) else None,
-                "num_frames": 2 if args.dummy else ltx_num_frames(int(args.sample_num_frames)),
-                "height": 8 if args.dummy else int(args.sample_height),
-                "width": 8 if args.dummy else int(args.sample_width),
-                "decoder": "conv_vae",
-                "infer_caption": "neu",
-                "n": len(sample_records),
-            }
-        staged_sidecar = staging / sidecar_path.name
-        staged_sidecar.write_text(json.dumps(sidecar, indent=2))
-        with _publication_lock(save_dir):
-            sidecar_path.unlink(missing_ok=True)
-            grid_manifest = save_dir / "samples" / "final_meta.json"
-            if sample_records:
-                grid_manifest.unlink(missing_ok=True)
-            elif grid_manifest.is_file():
-                old_weights = json.loads(grid_manifest.read_text()).get("weights")
-                if old_weights is None or old_weights.get("name") == weights_path.name:
-                    grid_manifest.unlink()
-            weights_path.replace(save_dir / weights_path.name)
-            if sample_records:
-                _publish_sample_grid(staging, save_dir / "samples", sample_records)
-            staged_sidecar.replace(sidecar_path)
-    print(f"wrote {sidecar_path}")
-    return sidecar
+        sidecar["weights"] = {"name": weights_path.name, "sha256": _digest(weights_path)}
+        checkpoint = None
+        if plan is not None:
+            if config["local_model_fingerprint"] is not None and _local_model_fingerprint(
+                backend.model_id,
+            ) != config["local_model_fingerprint"]:
+                raise ValueError("the local LTX model changed during fitting")
+            checkpoint = _retain_fit_checkpoint(save_dir, weights_path, sidecar, plan, config)
+            sidecar["fit_checkpoint_sha256"] = checkpoint.parent.name
+            print(f"saved LTX fit checkpoint {checkpoint}", flush=True)
+        return _publish_fit(
+            backend.generate_t2v, save_dir, staging, sidecar, plan=plan, checkpoint=checkpoint,
+        )
 
 
 def main(argv: list[str] | None = None) -> dict:
     args = parse_args(argv)
+    if args.replay_samples is not None:
+        return replay_samples(args.replay_samples, save_dir=args.save_dir)
     if getattr(args, "diag", False):
         from conceptmod.textsliders.diag_ltx25_uni import run_diag
 

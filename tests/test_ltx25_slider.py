@@ -1029,24 +1029,131 @@ def test_unsafe_export_name_refuses_before_backend_setup(tmp_path, diagnostic):
 def test_failed_training_rerun_preserves_weights_and_receipts(tmp_path, monkeypatch):
     import hashlib
     from diffusers.utils import export_utils
+    from conceptmod.textsliders import train_lora_ltx25 as trainer
 
     args = parse_args(["--dummy", "--name", "test", "--steps", "1", "--save_dir", str(tmp_path),
-                       "--sample_scales=1", "--sample_max_rows", "1"])
+                       "--sample_scales=0,1", "--sample_seed", "0", "--sample_max_rows", "1"])
     sidecar = train(args)
     weights = tmp_path / sidecar["weights"]["name"]
     assert hashlib.sha256(weights.read_bytes()).hexdigest() == sidecar["weights"]["sha256"]
     assert json.loads((tmp_path / "samples/final_meta.json").read_text())["weights"] == sidecar["weights"]
     previous = {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    encode = export_utils.encode_video
+    encoded = []
     def failed_encoder(*args, **kwargs):
-        raise RuntimeError("sample failed")
-    monkeypatch.setattr(export_utils, "encode_video", failed_encoder)
+        if encoded:
+            raise RuntimeError("sample failed")
+        encode(*args, **kwargs)
+        encoded.append(Path(kwargs["output_path"]).read_bytes())
     args.steps = 2
-    with pytest.raises(RuntimeError, match="sample failed"):
-        train(args)
-    assert {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == previous
+    args.transformer_subfolder = FULL_TRANSFORMER_SUBFOLDER
+    with monkeypatch.context() as patch:
+        patch.setattr(export_utils, "encode_video", failed_encoder)
+        with pytest.raises(RuntimeError, match="sample failed"):
+            train(args)
+
+    assert all((tmp_path / path).read_bytes() == content for path, content in previous.items())
+    checkpoints = list((tmp_path / "checkpoints").glob("*/fit.json"))
+    checkpoint, = [path for path in checkpoints if path.relative_to(tmp_path) not in previous]
+    fit = json.loads(checkpoint.read_text())
+    candidate = checkpoint.parent / fit["fit"]["weights"]["name"]
+    assert fit["fit"]["steps"] == 2
+    assert "sample_grid" not in fit["fit"]
+    assert fit["panel"]["seed"] == 0
+    assert fit["panel"]["sampler"]["sigmas"] is None
+    assert fit["panel"]["sampler"]["num_inference_steps"] == SFT_NUM_INFERENCE_STEPS
+    assert hashlib.sha256(candidate.read_bytes()).hexdigest() == fit["fit"]["weights"]["sha256"]
+    assert sorted(path.name for path in (checkpoint.parent / "clips").iterdir()) == ["p0-s0"]
+
+    def unexpected_fit(*args, **kwargs):
+        raise AssertionError("sample replay must not load prompts or fit a new adapter")
+
+    generated = []
+    generate = LTX25Backend.generate_t2v
+
+    def track_generation(self, prompt, **kwargs):
+        generated.append((prompt, kwargs["seed"], kwargs["scale"]))
+        return generate(self, prompt, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(trainer, "load_slider_rows", unexpected_fit)
+        patch.setattr(trainer, "_embed_match_step", unexpected_fit)
+        patch.setattr(LTX25Backend, "generate_t2v", track_generation)
+        recovered = trainer.main(["--replay_samples", str(checkpoint)])
+    assert recovered["weights"] == fit["fit"]["weights"]
+    assert recovered["fit_checkpoint_sha256"] == checkpoint.parent.name
+    manifest = json.loads((tmp_path / "samples/final_meta.json").read_text())
+    assert manifest["weights"] == recovered["weights"]
+    assert manifest["fit_checkpoint_sha256"] == recovered["fit_checkpoint_sha256"]
+    assert manifest["prompts"] == fit["panel"]["prompts"]
+    assert generated == [(fit["panel"]["prompts"][0], 0, 1.0)]
+    assert [(row["seed"], row["scale"]) for row in manifest["samples"]] == [(0, 0.0), (0, 1.0)]
+    assert (tmp_path / "samples" / manifest["samples"][0]["path"]).read_bytes() == encoded[0]
+    assert weights.read_bytes() == candidate.read_bytes()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(trainer, "build_backend", unexpected_fit)
+        extra = tmp_path / "copied"
+        assert trainer.replay_samples(checkpoint, save_dir=extra) == recovered
+        assert (extra / "samples/final_meta.json").read_bytes() == (tmp_path / "samples/final_meta.json").read_bytes()
+        clip = checkpoint.parent / "clips/p0-s0" / manifest["samples"][0]["path"]
+        clip.write_bytes(b"changed")
+        with pytest.raises(ValueError, match="clip SHA256 differs"):
+            trainer.replay_samples(checkpoint)
+        with candidate.open("ab") as stream:
+            stream.write(b"changed")
+        with pytest.raises(ValueError, match="adapter SHA256 differs"):
+            trainer.replay_samples(checkpoint)
 
     args.no_sample = True
     next_sidecar = train(args)
     assert "sample_grid" not in next_sidecar
     assert not (tmp_path / "samples/final_meta.json").exists()
     assert weights.is_file()
+
+
+def test_dummy_grid_matches_background_randomness_across_strengths():
+    backend = LTX25Backend(device="cpu", dummy=True)
+    off = backend.generate_t2v("Red light", scale=0, seed=0)["videos"][0]
+    on = backend.generate_t2v("Red light", scale=1, seed=0)["videos"][0]
+    other_seed = backend.generate_t2v("Red light", scale=0, seed=1)["videos"][0]
+    assert torch.equal(off[..., 2], on[..., 2])
+    assert not torch.equal(off[..., 2], other_seed[..., 2])
+    assert not torch.equal(off[..., :2], on[..., :2])
+
+
+def test_live_fit_pins_pipeline_and_full_transformer_to_one_hub_revision(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    import huggingface_hub
+    from conceptmod.textsliders import ltx25_backend as ltx
+    from conceptmod.textsliders import train_lora_ltx25 as trainer
+
+    commit = "a" * 40
+    config = tmp_path / "snapshots" / commit / "model_index.json"
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", lambda *a: str(config))
+    args = parse_args(["--transformer_subfolder", FULL_TRANSFORMER_SUBFOLDER])
+    trainer._pin_hub_model(args)
+
+    pipeline = SimpleNamespace(scheduler=SimpleNamespace(config={}))
+    calls = []
+
+    def pipeline_loader(model_id, **kwargs):
+        calls.append(("base", model_id, kwargs["revision"]))
+        return pipeline
+
+    def transformer_loader(model_id, **kwargs):
+        calls.append((kwargs["subfolder"], model_id, kwargs["revision"]))
+        return object()
+
+    monkeypatch.setitem(sys.modules, "diffusers", SimpleNamespace(
+        LTX2Pipeline=SimpleNamespace(from_pretrained=pipeline_loader),
+        LTX2VideoTransformer3DModel=SimpleNamespace(from_pretrained=transformer_loader),
+        FlowMatchEulerDiscreteScheduler=SimpleNamespace(from_config=lambda *a, **k: None),
+    ))
+    monkeypatch.setattr(ltx, "place_ltx25_pipeline", lambda *a, **k: None)
+    ltx._load_ltx25_pipeline(
+        args.model_id, transformer_subfolder=args.transformer_subfolder, model_revision=args.model_revision,
+    )
+    assert calls == [("base", args.model_id, commit), (FULL_TRANSFORMER_SUBFOLDER, args.model_id, commit)]

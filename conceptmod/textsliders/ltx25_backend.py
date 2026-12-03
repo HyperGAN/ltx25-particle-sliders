@@ -1142,6 +1142,7 @@ class LTX25Backend:
         device: str = "cpu",
         encoder_device: str | None = DEFAULT_ENCODER_DEVICE,
         model_id: str = DEFAULT_MODEL,
+        model_revision: str | None = None,
         transformer_subfolder: str = DEFAULT_TRANSFORMER_SUBFOLDER,
         lora_rank: int = DEFAULT_RANK,
         lora_alpha: float = DEFAULT_ALPHA,
@@ -1157,6 +1158,7 @@ class LTX25Backend:
         else:
             self.encoder_device = torch.device(encoder_device or DEFAULT_ENCODER_DEVICE)
         self.model_id = model_id
+        self.model_revision = model_revision
         self.transformer_subfolder = transformer_subfolder
         self.lora_rank = int(lora_rank)
         self.lora_alpha = float(lora_alpha)
@@ -1223,6 +1225,7 @@ class LTX25Backend:
             device=str(self.device),
             encoder_device=str(self.encoder_device),
             transformer_subfolder=self.transformer_subfolder,
+            model_revision=self.model_revision,
         )
         self.tokenizer = self.pipe.tokenizer
         self.encoder = self.pipe.text_encoder
@@ -1679,7 +1682,7 @@ class LTX25Backend:
         return out
 
     def _dummy_generate_t2v(self, prompt: str, *, scale: float, seed: int) -> dict[str, Any]:
-        g = torch.Generator().manual_seed(int(seed) + int(round(float(scale) * 100)))
+        g = torch.Generator().manual_seed(int(seed))
         frames = torch.zeros(2, 8, 8, 3)
         tint = (sum(ord(c) for c in prompt) % 180) / 255.0
         frames[..., 0] = min(1.0, tint + 0.15 * float(scale))
@@ -1884,6 +1887,7 @@ def _load_ltx25_pipeline(
     device: str = "cuda:0",
     encoder_device: str = DEFAULT_ENCODER_DEVICE,
     transformer_subfolder: str = DEFAULT_TRANSFORMER_SUBFOLDER,
+    model_revision: str | None = None,
 ):
     """Live path. Dummy never calls this. Do not download LTX-2.5 in CI.
 
@@ -1892,7 +1896,8 @@ def _load_ltx25_pipeline(
     """
     from diffusers import LTX2Pipeline
 
-    kwargs: dict[str, Any] = {"dtype": torch.bfloat16}
+    source = {"revision": model_revision} if model_revision else {}
+    kwargs: dict[str, Any] = {"dtype": torch.bfloat16, **source}
     if transformer_subfolder == DEFAULT_TRANSFORMER_SUBFOLDER:
         kwargs["ignore_patterns"] = list(IGNORE_ON_FIRST_DOWNLOAD)
     try:
@@ -1900,14 +1905,14 @@ def _load_ltx25_pipeline(
     except TypeError:
         kwargs.pop("ignore_patterns", None)
         try:
-            pipe = LTX2Pipeline.from_pretrained(model_id, torch_dtype=torch.bfloat16)
+            pipe = LTX2Pipeline.from_pretrained(model_id, torch_dtype=torch.bfloat16, **source)
         except TypeError:
-            pipe = LTX2Pipeline.from_pretrained(model_id)
+            pipe = LTX2Pipeline.from_pretrained(model_id, **source)
     if transformer_subfolder == FULL_TRANSFORMER_SUBFOLDER:
         from diffusers import FlowMatchEulerDiscreteScheduler, LTX2VideoTransformer3DModel
 
         pipe.transformer = LTX2VideoTransformer3DModel.from_pretrained(
-            model_id, subfolder=FULL_TRANSFORMER_SUBFOLDER, dtype=torch.bfloat16,
+            model_id, subfolder=FULL_TRANSFORMER_SUBFOLDER, dtype=torch.bfloat16, **source,
         )
         # Distilled scheduler/ turns shifting off. Official SFT card restores it.
         pipe.scheduler = FlowMatchEulerDiscreteScheduler.from_config(
