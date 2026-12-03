@@ -283,9 +283,15 @@ def sample_prompts_from_rows(rows: list[dict], max_rows: int | None = None) -> l
 def build_backend(args: argparse.Namespace) -> LTX25Backend:
     recipe = resolve_ltx25_recipe(getattr(args, "recipe", DEFAULT_RECIPE))
     te_last_n = int(getattr(args, "te_last_n", DEFAULT_TE_LAST_N))
-    kwargs = dict(
-        model_id=args.model_id,
-        model_revision=getattr(args, "model_revision", None),
+    revision = getattr(args, "model_revision", None)
+    model_path = args.model_id
+    if revision and not args.dummy:
+        model_path = str(_cached_model_snapshot(args.model_id, revision, args.transformer_subfolder))
+    backend = LTX25Backend(
+        device="cpu" if args.dummy else args.device,
+        encoder_device=None if args.dummy else getattr(args, "encoder_device", DEFAULT_ENCODER_DEVICE),
+        dummy=args.dummy,
+        model_id=model_path,
         transformer_subfolder=args.transformer_subfolder,
         lora_rank=args.rank,
         lora_alpha=args.alpha,
@@ -293,19 +299,9 @@ def build_backend(args: argparse.Namespace) -> LTX25Backend:
         recipe=recipe,
         te_last_n=te_last_n,
     )
-    if args.dummy:
-        return LTX25Backend(
-            device="cpu",
-            encoder_device=None,
-            dummy=True,
-            **kwargs,
-        )
-    return LTX25Backend(
-        device=args.device,
-        encoder_device=getattr(args, "encoder_device", DEFAULT_ENCODER_DEVICE),
-        dummy=False,
-        **kwargs,
-    )
+    backend.model_source_id = args.model_id
+    backend.model_revision = revision
+    return backend
 
 
 def _row_hold(backend: LTX25Backend, row: dict, tokenizer, args: argparse.Namespace):
@@ -717,20 +713,35 @@ def _pin_hub_model(args):
     args.model_revision = revision
 
 
-def _local_model_fingerprint(model_id):
+def _cached_model_snapshot(model_id, revision, transformer_subfolder):
+    from diffusers import LTX2Pipeline
+    from huggingface_hub import snapshot_download
+
+    snapshot = Path(LTX2Pipeline.download(model_id, revision=revision))
+    if snapshot.parent.name != "snapshots" or snapshot.name != revision:
+        raise ValueError("LTX pipeline must use the selected Hub snapshot")
+    if transformer_subfolder == FULL_TRANSFORMER_SUBFOLDER:
+        full = Path(snapshot_download(model_id, revision=revision,
+                                      allow_patterns=[f"{FULL_TRANSFORMER_SUBFOLDER}/*"]))
+        if full.resolve() != snapshot.resolve():
+            raise ValueError("LTX full transformer and pipeline must use the same Hub snapshot")
+    return snapshot
+
+
+def _local_model_fingerprint(model_id, transformer_subfolder):
     root = Path(model_id)
     if not root.is_dir():
         return None
     model_index = (root / "model_index.json").read_bytes()
     config = json.loads(model_index)
     components = [root / artifact_name(name) for name, entry in config.items() if isinstance(entry, list)]
-    components.append(root / FULL_TRANSFORMER_SUBFOLDER)
+    if transformer_subfolder == FULL_TRANSFORMER_SUBFOLDER:
+        components.append(root / FULL_TRANSFORMER_SUBFOLDER)
     files = sorted({path for component in components for path in component.rglob("*") if path.is_file()})
     fingerprint = hashlib.sha256(model_index)
     for path in files:
-        stamp = path.stat()
-        stamp_bytes = json.dumps([str(path.relative_to(root)), stamp.st_size, stamp.st_mtime_ns]).encode()
-        fingerprint.update(stamp_bytes)
+        relative = path.relative_to(root).as_posix()
+        fingerprint.update(b"\n" + json.dumps([relative, _digest(path)]).encode())
     return fingerprint.hexdigest()
 
 
@@ -848,9 +859,12 @@ def replay_samples(checkpoint, *, save_dir=None):
                 ) != plan["sampler"]:
                     raise ValueError("LTX sampler settings differ from the recorded panel")
                 if not config.dummy:
-                    local = _local_model_fingerprint(config.model_id)
-                    if (local != config.local_model_fingerprint
-                            or (local is None and not re.fullmatch(r"[0-9a-f]{40}", config.model_revision or ""))):
+                    if config.model_revision:
+                        source_matches = re.fullmatch(r"[0-9a-f]{40}", config.model_revision) is not None
+                    else:
+                        local = _local_model_fingerprint(config.model_id, config.transformer_subfolder)
+                        source_matches = local is not None and local == config.local_model_fingerprint
+                    if not source_matches:
                         raise ValueError("LTX sample replay requires the original model snapshot")
                 backend = build_backend(config)
                 backend.load_trained(str(staged_weights))
@@ -877,15 +891,21 @@ def train(args: argparse.Namespace, backend: LTX25Backend | None = None) -> dict
         if not args.dummy and Path(args.model_id).is_dir():
             args.model_id = str(Path(args.model_id).resolve())
     backend = backend or build_backend(args)
+    source_id = str(getattr(backend, "model_source_id", backend.model_id))
+    model_revision = getattr(backend, "model_revision", None)
     config = None
     if plan is not None:
+        local_fingerprint = None
+        if not backend.dummy and model_revision is None and Path(source_id).is_dir():
+            source_id = str(Path(source_id).resolve())
+            local_fingerprint = _local_model_fingerprint(source_id, backend.transformer_subfolder)
         config = dict(
-            model_id=backend.model_id, model_revision=backend.model_revision,
+            model_id=source_id, model_revision=model_revision,
             dummy=backend.dummy, device=str(backend.device), encoder_device=str(backend.encoder_device),
             transformer_subfolder=backend.transformer_subfolder, recipe=backend.recipe,
             rank=backend.lora_rank, alpha=backend.lora_alpha, te_last_n=backend.te_last_n,
             lora_up_init_std=backend.lora_up_init_std,
-            local_model_fingerprint=None if backend.dummy else _local_model_fingerprint(backend.model_id),
+            local_model_fingerprint=local_fingerprint,
         )
         if plan["dummy"] != backend.dummy or plan["sampler"] != _sampler_settings(
             backend.transformer_subfolder, backend.dummy,
@@ -943,8 +963,8 @@ def train(args: argparse.Namespace, backend: LTX25Backend | None = None) -> dict
         "name": args.name,
         "backend": "ltx25",
         "model_id": args.model_id,
-        "resolved_model_id": backend.model_id,
-        "model_revision": backend.model_revision,
+        "resolved_model_id": source_id,
+        "model_revision": model_revision,
         "transformer_subfolder": args.transformer_subfolder,
         "transformer_full_fallback": FULL_TRANSFORMER_SUBFOLDER,
         "stack": "ltx2_post_connector_video" if embed else "ltx2_flow_velocity",
@@ -1029,7 +1049,7 @@ def train(args: argparse.Namespace, backend: LTX25Backend | None = None) -> dict
         checkpoint = None
         if plan is not None:
             if config["local_model_fingerprint"] is not None and _local_model_fingerprint(
-                backend.model_id,
+                config["model_id"], config["transformer_subfolder"],
             ) != config["local_model_fingerprint"]:
                 raise ValueError("the local LTX model changed during fitting")
             checkpoint = _retain_fit_checkpoint(save_dir, weights_path, sidecar, plan, config)

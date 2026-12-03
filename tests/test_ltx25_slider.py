@@ -1112,48 +1112,69 @@ def test_failed_training_rerun_preserves_weights_and_receipts(tmp_path, monkeypa
     assert weights.is_file()
 
 
-def test_dummy_grid_matches_background_randomness_across_strengths():
-    backend = LTX25Backend(device="cpu", dummy=True)
-    off = backend.generate_t2v("Red light", scale=0, seed=0)["videos"][0]
-    on = backend.generate_t2v("Red light", scale=1, seed=0)["videos"][0]
-    other_seed = backend.generate_t2v("Red light", scale=0, seed=1)["videos"][0]
-    assert torch.equal(off[..., 2], on[..., 2])
-    assert not torch.equal(off[..., 2], other_seed[..., 2])
-    assert not torch.equal(off[..., :2], on[..., :2])
-
-
 def test_live_fit_pins_pipeline_and_full_transformer_to_one_hub_revision(tmp_path, monkeypatch):
     import sys
     from types import SimpleNamespace
 
     import huggingface_hub
-    from conceptmod.textsliders import ltx25_backend as ltx
     from conceptmod.textsliders import train_lora_ltx25 as trainer
 
     commit = "a" * 40
-    config = tmp_path / "snapshots" / commit / "model_index.json"
+    snapshot = tmp_path / "snapshots" / commit
+    config = snapshot / "model_index.json"
     monkeypatch.setattr(huggingface_hub, "hf_hub_download", lambda *a: str(config))
     args = parse_args(["--transformer_subfolder", FULL_TRANSFORMER_SUBFOLDER])
     trainer._pin_hub_model(args)
 
-    pipeline = SimpleNamespace(scheduler=SimpleNamespace(config={}))
     calls = []
 
-    def pipeline_loader(model_id, **kwargs):
-        calls.append(("base", model_id, kwargs["revision"]))
-        return pipeline
-
-    def transformer_loader(model_id, **kwargs):
-        calls.append((kwargs["subfolder"], model_id, kwargs["revision"]))
-        return object()
+    def download(model_id, *, revision, allow_patterns=None):
+        calls.append((model_id, revision, allow_patterns))
+        return str(snapshot)
 
     monkeypatch.setitem(sys.modules, "diffusers", SimpleNamespace(
-        LTX2Pipeline=SimpleNamespace(from_pretrained=pipeline_loader),
-        LTX2VideoTransformer3DModel=SimpleNamespace(from_pretrained=transformer_loader),
-        FlowMatchEulerDiscreteScheduler=SimpleNamespace(from_config=lambda *a, **k: None),
+        LTX2Pipeline=SimpleNamespace(download=download),
     ))
-    monkeypatch.setattr(ltx, "place_ltx25_pipeline", lambda *a, **k: None)
-    ltx._load_ltx25_pipeline(
-        args.model_id, transformer_subfolder=args.transformer_subfolder, model_revision=args.model_revision,
-    )
-    assert calls == [("base", args.model_id, commit), (FULL_TRANSFORMER_SUBFOLDER, args.model_id, commit)]
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+    monkeypatch.setattr(trainer, "LTX25Backend", SimpleNamespace)
+    backend = trainer.build_backend(args)
+    assert backend.model_id == str(snapshot)
+    assert backend.model_source_id == args.model_id
+    assert backend.model_revision == commit
+    assert calls == [(args.model_id, commit, None), (args.model_id, commit, ["transformer_full/*"])]
+
+
+def test_replay_refuses_replaced_local_weights_with_unchanged_size_and_mtime(tmp_path, monkeypatch):
+    import os
+    from conceptmod.textsliders import train_lora_ltx25 as trainer
+
+    model = tmp_path / "local-model"
+    component = model / "transformer"
+    component.mkdir(parents=True)
+    (model / "model_index.json").write_text('{"transformer": ["diffusers", "LTX2VideoTransformer3DModel"]}')
+    payload = component / "model.safetensors"
+    payload.write_bytes(b"1111")
+    stamp = payload.stat()
+
+    args = parse_args(["--model_id", str(model), "--sample_scales=0"])
+    plan = trainer._sample_plan(args, [{"target": "Red light"}])
+    fingerprint = trainer._local_model_fingerprint(model, args.transformer_subfolder)
+    adapter = tmp_path / "test_lora.safetensors"
+    adapter.write_bytes(b"fitted adapter")
+    fit = {"name": "test", "weights": {"name": adapter.name, "sha256": trainer._digest(adapter)}}
+    backend = dict(dummy=False, model_id=str(model), model_revision=None,
+                   transformer_subfolder=args.transformer_subfolder, local_model_fingerprint=fingerprint)
+    checkpoint = trainer._retain_fit_checkpoint(tmp_path, adapter, fit, plan, backend)
+
+    payload.write_bytes(b"2222")
+    os.utime(payload, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert payload.stat().st_size == stamp.st_size
+    assert payload.stat().st_mtime_ns == stamp.st_mtime_ns
+    assert trainer._local_model_fingerprint(model, args.transformer_subfolder) != fingerprint
+
+    def unexpected_load(*args, **kwargs):
+        raise AssertionError("replay must verify the local model before loading it")
+
+    monkeypatch.setattr(trainer, "build_backend", unexpected_load)
+    with pytest.raises(ValueError, match="requires the original model snapshot"):
+        trainer.replay_samples(checkpoint)

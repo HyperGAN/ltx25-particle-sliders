@@ -20,7 +20,7 @@ A sampled UNI run commits `checkpoints/<sha256>/fit.json` and the fitted
 adapter before it renders. The fit receipt records the ordered prompts,
 paired seed, strengths, geometry, and the distilled or full scheduler.
 Hub models load at the recorded snapshot commit. A local model retains its
-path and a fingerprint of the component file metadata.
+path and a fingerprint of the selected component files, including their bytes.
 
 If rendering or encoding is interrupted, use the printed fit receipt to
 render the same grid from the saved adapter.
