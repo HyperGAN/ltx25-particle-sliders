@@ -13,7 +13,7 @@ import torch
 
 
 def validate_runtime():
-    """This private hook-composition API is admitted ONLY for pinned Torch2.9.1."""
+    """This private hook-composition API is admitted ONLY for the pinned Torch 2.13.0 runtime."""
     pins = json.loads(Path(__file__).with_name('storage-runtime-sources.json').read_text())
     if torch.__version__ != pins['torch_version']:
         raise ValueError('exact declared Torch storage/checkpoint runtime required')

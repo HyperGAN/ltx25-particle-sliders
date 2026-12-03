@@ -70,7 +70,7 @@ def validate_receipt(value, cohort):
                 "bytes": Path(shared.__file__).stat().st_size, "sha256": file_hash(shared.__file__)}
             or value.get("particlegan", {}).get("version") != PG_VERSION
             or value.get("particlegan", {}).get("initializer_source", {}).get("sha256") !=
-               "3534ff23efa413cdf8b4125b91e0d30671d873b3e2958547d4e744b750454b9b"):
+               "251dd041951c579a82bcaa5f8c83ba1e465e89abb99a939a153f753c314dddfc"):
         raise ValueError("receipt is not this new LTX2.5 fresh-initialization lineage")
     return InitializationReceipt(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False))
 

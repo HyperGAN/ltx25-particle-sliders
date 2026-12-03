@@ -18,7 +18,7 @@ def runtime_policy(owner, profile=STORAGE):
     import torch
     from .admission import DECODER
     count = 1 if profile == DECODER else 2
-    if (torch.__version__ != "2.9.1+cu128" or torch.cuda.device_count() != count
+    if (torch.__version__ != "2.13.0+cu130" or torch.cuda.device_count() != count
             or torch.get_default_dtype() is not torch.float32
             or not torch.are_deterministic_algorithms_enabled()
             or torch.backends.cuda.matmul.allow_tf32 or torch.backends.cudnn.allow_tf32):

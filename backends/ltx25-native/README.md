@@ -1,24 +1,23 @@
 # Native LTX 2.5
 
 This package runs the full LTX 2.5 video response with Particle Sliders
-core 0.15.2 and the released ParticleGAN 0.11.1. Training and inference use
-RAW weights. The critic computes native Conv3d video and Conv1d context
-features. It stores each convolution's kernel in the two-axis layout that
-stock per-offset DualNorm accepts. Each native offset remains a separate
-channel matrix. The forward pass views the same weights in their native
-shape.
+core 0.16.0 and the released ParticleGAN 0.16.0. Training and inference use
+RAW weights and the stock Unified v17 formulation. The critic computes
+native Conv3d video and Conv1d context features from the existing two-axis
+parameter layout.
 
 Use a fresh cohort with this package. Its optimizer and critic checkpoint
-shapes are part of its source identity. The original checkout retains the
-loader and dependencies for earlier FULL and RAW artifacts.
+shapes are part of its source identity. For ParticleGAN 0.11.1 FULL and RAW
+artifacts, install the [previous native package](https://github.com/HyperGAN/ltx25-particle-sliders/tree/61d47869abbdb26f07420888de9d4a2be7db28d7/backends/ltx25-native).
 [Original native checkout](https://github.com/HyperGAN/ltx25-particle-sliders/blob/ffc51b2df3c0644c6cd763fda8cb43f55c59436b/backends/ltx25-native95/README.md)
 
 ## Install
 
-Use an owned Python 3.11–3.14 environment and install Torch 2.9.1 for
+Use an owned Python 3.11–3.14 environment and install Torch 2.13.0 for
 your hardware first. The published execution profile uses Torch
-`2.9.1+cu128` and checks the captured Diffusers, Transformers and Torch
-source files at runtime.
+`2.13.0+cu130` and checks the captured Diffusers, Transformers and Torch
+source files at runtime. Native GPU execution on this release awaits
+qualification.
 
 ```sh
 python -m pip install ./backends/ltx25-native
@@ -294,7 +293,7 @@ source used for verification.
 
 ```sh
 /path/to/ltx/bin/python -m pip install \
-  'particle-slider-merging @ git+https://github.com/HyperGAN/particle-sliders.git@f8865c917fdb740757a533470c1f1c3ce11d1a20#subdirectory=packages/particle-slider-merging'
+  'particle-slider-merging @ git+https://github.com/HyperGAN/particle-sliders.git@70d98a31177c440e23497ae988e235cc502def20#subdirectory=packages/particle-slider-merging'
 ```
 
 Use the core CLI with the product interpreter that reads your RAW files. For

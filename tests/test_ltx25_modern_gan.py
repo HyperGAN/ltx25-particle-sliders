@@ -235,7 +235,7 @@ def test_installed_package_has_exact_opt_in_dependency_and_entry_points():
     from importlib.metadata import distribution
     dist = distribution('particle-sliders-ltx25-modern-preview')
     assert 'site-packages' in str(Path(product.__file__).resolve())
-    assert any('ec1161f5d74481be3540cb0dfa63d0e8f8b54e90' in req for req in dist.requires)
+    assert any('317e0c1c1a234db5d440ab3fad97f50b62e0a04b' in req for req in dist.requires)
     assert {ep.group for ep in dist.entry_points} == {
         'particle_sliders.response_backends', 'particle_sliders.inference_backends'}
 
