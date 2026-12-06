@@ -127,12 +127,32 @@ class OwnedTraining:
         self._checkpoint = self._session = self._storage = None
 
 
+def select_training(config, packet):
+    """Resolve historical FULLs from their exact config. Fresh native requests use paired video attention."""
+    from particle_sliders.lifecycle import SessionConfig
+    from ps_ltx25_native.contracts import BACKEND_NAME
+    paired_name = "ltx25_native_video_paired"
+    opts = config.options
+    requested = opts.pop("training_formulation", None)
+    if config.backend not in (BACKEND_NAME, paired_name) or requested not in (None, "legacy", "anima-2b-v2"):
+        raise ValueError("Unknown LTX native training profile")
+    saved_backend = packet["manifest"]["config"]["backend"] if packet is not None else None
+    name = paired_name if config.backend == paired_name or requested == "anima-2b-v2" else (
+        BACKEND_NAME if requested == "legacy" else saved_backend or paired_name)
+    if (name not in (BACKEND_NAME, paired_name) or (saved_backend is not None and saved_backend != name)
+            or (requested == "legacy" and name == paired_name)):
+        raise ValueError("LTX FULL profile differs from requested training formulation")
+    if name == paired_name:
+        opts["training_formulation"] = "anima-2b-v2"
+    return SessionConfig(name, config.cohort, **opts)
+
+
 @contextmanager
 def open_training(config, *, admission, resume=None, execution_profile=STORAGE):
     check, _ = runtime_policy(admission, execution_profile)
     if execution_profile != STORAGE:
         raise ValueError("explicit captured storage execution profile required")
-    from particle_sliders.lifecycle import read_packet
+    from particle_sliders.lifecycle import _check_packet, read_packet
     from ps_ltx25_native import lifecycle
     from ps_ltx25_native.native import NativeRuntime
     from ps_ltx25_native.contracts import geometry
@@ -144,6 +164,14 @@ def open_training(config, *, admission, resume=None, execution_profile=STORAGE):
     if config.options.get("ema_decay", "missing") is not None:
         raise ValueError("explicit ema_decay=None required")
     packet = deepcopy(resume) if isinstance(resume, dict) else read_packet(resume) if resume is not None else None
+    if packet is not None:
+        _check_packet(packet)
+    config = select_training(config, packet)
+    if config.backend == "ltx25_native_video_paired":
+        from . import paired as lifecycle
+        from .paired import PairedCheckpointing as OfficialLTXCheckpointing
+        lifecycle.verify_runtime()
+    lifecycle.validate_options(config.options)
     runtime = storage = session = owned = None
     primary = None
     with _OWNER_LOCK:
@@ -164,7 +192,8 @@ def open_training(config, *, admission, resume=None, execution_profile=STORAGE):
             witness = dict(owner_receipt=admission.owner_receipt, execution_plan=deepcopy(admission.plan),
                            actual_construction=storage.witness(runtime), original_packet_sha256=entry["sha256"],
                            inherited_steps=session.game.completed_steps, fresh=packet is None,
-                           factory_identity_preserved=True, fit_or_bitwise_equivalence_claim=False)
+                           factory_identity_preserved=True, fit_or_bitwise_equivalence_claim=False,
+                           training_backend=config.backend, training_formulation=config.options.get("training_formulation"))
             owned = OwnedTraining(session, profile, storage, check, witness)
             check()
             yield owned
@@ -221,6 +250,8 @@ def render_latents(artifact, *, admission, options, prompt, seed=7, strength=1.,
     from particle_slider_merging.union import is_union
     merged = is_union(artifact)
     packet = None if merged else read_inference(artifact)
+    if packet is not None and packet["specification"]["backend"] == "ltx25_native_video_paired":
+        from .paired import NATIVE_BACKEND
     if packet is not None and packet["specification"]["configuration"]["geometry"] != GEOMETRY:
         raise ValueError("the captured full17-frame768x512 RAW geometry is required before construction")
     output = Path(output)
@@ -237,7 +268,7 @@ def render_latents(artifact, *, admission, options, prompt, seed=7, strength=1.,
                 if merged:
                     from .merge import open_merged
                     session = open_merged(artifact, required_geometry=GEOMETRY,
-                                          required_backend=NATIVE_BACKEND.name, **request)
+                                          required_backend=(NATIVE_BACKEND.name, "ltx25_native_video_paired"), **request)
                 else:
                     session = open_inference(packet, backend=NATIVE_BACKEND, **request)
             values = [cell.cell_contents for cell in (session.binding.close.__closure__ or ())]
@@ -301,7 +332,13 @@ def cache(options, pairs, output, *, admission, seeds=(7, 19)):
     from ps_ltx25_native.contracts import validate_core
     from .storage import ScopedOriginalLoader
     local_options(options)
-    validate_core()
+    if options.get("training_formulation", "anima-2b-v2") == "legacy":
+        validate_core()
+    else:
+        if options.get("training_formulation", "anima-2b-v2") != "anima-2b-v2":
+            raise ValueError("Unknown LTX teacher cache formulation")
+        from .paired import verify_runtime
+        verify_runtime()
     runtime = storage = adapter = None
     primary = None
     with _OWNER_LOCK:
