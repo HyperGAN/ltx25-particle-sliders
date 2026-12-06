@@ -23,9 +23,11 @@ ltx25-native = "ps_ltx25_execution.cli:main"
 [project.entry-points."particle_sliders.response_backends"]
 ltx25_native_video = "ps_ltx25_native.lifecycle:BACKEND"
 ltx25_native_video_paired = "ps_ltx25_execution.paired:BACKEND"
+ltx25_native_video_paired_field = "ps_ltx25_execution.video_field:BACKEND"
 [project.entry-points."particle_sliders.inference_backends"]
 ltx25_native_video = "ps_ltx25_native.lifecycle:NATIVE_BACKEND"
 ltx25_native_video_paired = "ps_ltx25_execution.paired:NATIVE_BACKEND"
+ltx25_native_video_paired_field = "ps_ltx25_execution.video_field:NATIVE_BACKEND"
 [tool.setuptools.packages.find]
 where = ["src"]
 [tool.setuptools.package-data]

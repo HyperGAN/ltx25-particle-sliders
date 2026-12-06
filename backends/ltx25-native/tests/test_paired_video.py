@@ -1,13 +1,15 @@
-"""Native cache, live PG, FULL restore and RAW inference on a small video DiT."""
+"""Native cache, PG penalty, archive restoration and inference on a small video DiT."""
 import torch
 from torch import nn
 import pytest
 
-from particle_sliders.anima_v2 import PROFILE, geometry as recipe
+from particle_sliders.anima_v2 import PROFILE, PairedFormCritic, geometry as recipe, pair_condition
+from particle_sliders.anima_v2_attachment import PairedFieldRows
+from particle_sliders.backends import PreparedResponse
 from particle_sliders.inference import open_inference
 from particle_sliders.lifecycle import SessionConfig
-from ps_ltx25_execution import paired
-from ps_ltx25_execution.api import select_training
+from ps_ltx25_execution import paired, video_field
+from ps_ltx25_execution.api import GEOMETRY, select_training
 from ps_ltx25_native import lifecycle
 from ps_ltx25_native.contracts import BACKEND_NAME, MODEL_ID, MODEL_REVISION
 from test_native_runtime import TinyLTX, write_cache
@@ -55,33 +57,36 @@ def test_paired_train_resume_and_replay(tmp_path, monkeypatch):
     cache = tmp_path / "cache"
     cache.mkdir()
     options = dict(model_dir=str(tmp_path), model_lock_sha256="0"*64, cache_dir=str(cache),
-                   height=64, width=64, frames=9, steps=3, ema_decay=None, base_precision="float32")
+                   steps=3, ema_decay=None, base_precision="float32", **GEOMETRY)
     options["cache_index_sha256"] = write_cache(cache, runtime, options)
     config = select_training(SessionConfig(BACKEND_NAME, "paired-test", **options), None)
-    assert config.backend == paired.NAME and config.options["training_formulation"] == PROFILE
-    with paired.open_training(config, runtime=runtime) as run:
+    assert config.backend == video_field.NAME and config.options["training_formulation"] == PROFILE
+    with video_field.open_training(config, runtime=runtime) as run:
         game = run.game
         assert game.signature["formulation"] == recipe() and game.critic.channels == 128
         assert len(game.network.names) == 8 and not any("audio" in n for n in game.network.names)
-        assert game.response_shape == (1,128,2,2,2) and game.sigma == .15
+        # The owner's 147,456 scalars exercise PG 0.16.2's >8,192-coordinate penalty.
+        assert game.response_shape == (1, 128, 48, 24) and game.sigma == .15
+        assert game.signature["backend"]["response_geometry"] == [1, 128, 3, 16, 24]
         row = game.rows[0]
         assert torch.allclose(game.backend.generated(row), row.neutral)
         run.step()
         before = run.checkpoint()
         run.export_inference(tmp_path / "raw1.pt")
         metrics = run.step()
-        expected = game.backend.generated(row)
+        expected = run.evaluate(0)
+        assert torch.equal(expected.flatten(2, 3), game.backend.generated(row))
         raw = run.export_inference(tmp_path / "raw2.pt", selection="raw")
-        assert not torch.equal(expected, row.neutral)
+        assert not torch.equal(expected.flatten(2, 3), row.neutral)
 
     assert select_training(config, before) == config
-    with paired.open_training(config, runtime=VideoRuntime(), resume=before) as resumed:
+    with video_field.open_training(config, runtime=VideoRuntime(), resume=before) as resumed:
         assert resumed.step() == metrics
         assert resumed.export_inference(selection="raw")["sha256"] == raw["sha256"]
     monkeypatch.setattr(lifecycle, "runtime_from", lambda _: VideoRuntime())
     local = {k:options[k] for k in ("model_dir", "model_lock_sha256", "base_precision")}
     request = dict(condition=row.row.neutral, latent=row.row.latent, timestep=row.row.timestep)
-    with open_inference(raw, backend=paired.NATIVE_BACKEND, options=local, operation="response",
+    with open_inference(raw, options=local, operation="response",
                         native_request=request) as session:
         actual = session.response(strength=1., seed=7, **request)
         assert torch.equal(expected, actual)
@@ -91,8 +96,65 @@ def test_paired_train_resume_and_replay(tmp_path, monkeypatch):
     sources = [dict(path=str(tmp_path / "raw1.pt"), weight=.7), dict(path=str(tmp_path / "raw2.pt"), weight=-1.)]
     merge(dict(model="ltx-2.5", sources=sources, output=str(merged), options={}))
     with open_merged(merged, operation="response", native_request=request, options=local,
-                     required_backend=(BACKEND_NAME, paired.NAME), backend=paired.NATIVE_BACKEND) as union:
+                     required_backend=(BACKEND_NAME, video_field.NAME)) as union:
         assert torch.isfinite(union.response(strength=.5, seed=7, **request)).all()
+
+
+def test_field_keeps_video_coordinates_paired_and_differentiable():
+    torch.manual_seed(20)
+    native = torch.randn(1, 4, 2, 3, 5)
+    neutral = native.roll(1, dims=2)
+    row = PreparedResponse(row=None, target=native, neutral=neutral)
+
+    class Rows:
+        response_shape = native.shape
+
+        def __getitem__(self, index):
+            return row
+
+        def identity(self):
+            return {"name": "coordinate-test"}
+
+    rows = PairedFieldRows(video_field.VideoRows(Rows()), channel_axis=1)
+    field = rows[0]
+    for t in range(2):
+        for h in range(3):
+            assert torch.equal(field.target[:, :, t * 3 + h], native[:, :, t, h])
+            assert torch.equal(field.neutral[:, :, t * 3 + h], neutral[:, :, t, h])
+    cond = rows.conditions([0])
+    assert torch.equal(cond, pair_condition(native, neutral))
+    critic = PairedFormCritic(4).eval()
+    sample = torch.randn_like(native).requires_grad_()
+    original = critic(sample, cond)
+    folded = critic(sample.flatten(2, 3), cond)
+    torch.testing.assert_close(original, folded)
+    torch.testing.assert_close(torch.autograd.grad(original.sum(), sample)[0],
+                               torch.autograd.grad(folded.sum(), sample)[0])
+
+
+def test_original_paired_full_and_raw_replay_through_sealed_factory(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    runtime = VideoRuntime()
+    options = dict(model_dir=str(tmp_path), model_lock_sha256="0" * 64, cache_dir=str(cache),
+                   height=64, width=64, frames=9, steps=3, ema_decay=None, base_precision="float32")
+    options["cache_index_sha256"] = write_cache(cache, runtime, options)
+    config = SessionConfig(paired.NAME, "original-paired", training_formulation=PROFILE, **options)
+    with paired.open_training(config, runtime=runtime) as original:
+        original.step()
+        expected = original.evaluate(0)
+        row = original.game.rows[0].row
+        full, raw = original.checkpoint(), original.export_inference(selection="raw")
+    requested = SessionConfig(BACKEND_NAME, "original-paired", **options)
+    assert select_training(requested, full) == config
+    with paired.open_training(config, runtime=VideoRuntime(), resume=full) as restored:
+        assert restored.checkpoint()["sha256"] == full["sha256"]
+        assert torch.equal(restored.evaluate(0), expected)
+    monkeypatch.setattr(lifecycle, "runtime_from", lambda _: VideoRuntime())
+    local = {k: options[k] for k in ("model_dir", "model_lock_sha256", "base_precision")}
+    request = dict(condition=row.neutral, latent=row.latent, timestep=row.timestep)
+    with open_inference(raw, options=local, operation="response", native_request=request) as archived:
+        assert torch.equal(archived.response(strength=1., seed=7, **request), expected)
 
 
 def test_checkpointed_video_adapters_bind_forward_strength_until_backward():

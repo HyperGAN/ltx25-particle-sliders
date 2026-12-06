@@ -4,6 +4,9 @@ from pathlib import Path
 MODEL = "ltx-2.5"
 # Each archive uses its own native factory and source identity.
 PROFILES = {
+    "ltx25_native_video_paired_field": (
+        "ltx25-full-video-velocity-paired-form-v1", "ltx25-native-video-dit-attn1-attn2-qkvo-cycle28-v1",
+    ),
     "ltx25_native_video_paired": (
         "ltx25-full-video-velocity-paired-form-v1", "ltx25-native-video-dit-attn1-attn2-qkvo-cycle28-v1",
     ),
@@ -23,7 +26,7 @@ def _cohort(spec):
 
     identity, configuration = spec["identity"], spec["configuration"]
     profile = (identity["protocol"], configuration.get("source_profile"))
-    if spec["backend"] == "ltx25_native_video_paired":
+    if spec["backend"] in ("ltx25_native_video_paired", "ltx25_native_video_paired_field"):
         from particle_sliders.anima_v2 import geometry
         if (profile != PROFILES[spec["backend"]] or configuration["architecture"] != geometry()
                 or identity["model"].get("model_id") != MODEL_ID or identity["model"].get("revision") != MODEL_REVISION
