@@ -69,9 +69,6 @@ class OfficialLTXCheckpointing:
         from particle_sliders.lifecycle import _check_packet
         from diffusers import LTX2VideoTransformer3DModel
         from diffusers.models.modeling_utils import ModelMixin
-        from particle_sliders.backends import FrozenResponseAdapter
-        from ps_ltx25_native.adapter import TextConnectorLoRA
-        from ps_ltx25_native.native import NativeVideoResponse
         import torch.utils.checkpoint as checkpoint
 
         _check_packet(entry_packet)
@@ -104,16 +101,7 @@ class OfficialLTXCheckpointing:
         }
         require(all(self.sources[key]["sha256"] == digest for key, digest in OFFICIAL_SOURCES.items()),
                 "exact reviewed official checkpointing implementation")
-        route_sources = {"TextConnectorLoRA": source_record(TextConnectorLoRA),
-                         "NativeVideoResponse": source_record(NativeVideoResponse),
-                         "FrozenResponseAdapter": source_record(FrozenResponseAdapter)}
-        require(all(route_sources[key]["sha256"] == digest for key, digest in ROUTE_SOURCES.items())
-                and type(session.game.network) is TextConnectorLoRA
-                and type(session.game.backend) is NativeVideoResponse,
-                "exact original TE/video-connector-only LoRA response path")
-        require(all(id(host) not in {id(module) for module in transformer.modules()}
-                    for _, host in session.game.network._hosts),
-                "no dynamic adapter host inside a recomputed DiT block")
+        route_sources, routing_scope = self.route(session, transformer)
         self.session, self.transformer = session, transformer
         self._manifest, self._signature = session.manifest, session.game.signature
         self._modules = tuple(transformer.named_modules())
@@ -133,11 +121,32 @@ class OfficialLTXCheckpointing:
             execution_source=source_record(__file__), original_entry_packet_sha256=entry_packet["sha256"],
             official_sources=self.sources, use_reentrant=False, preserve_rng_state=True,
             route_sources=route_sources,
-            routing_scope="TE/video-connector hooks run before DiT; original differentiable conditions are block inputs; no host inside replay",
+            routing_scope=routing_scope,
             weight_ema=None, native_math_geometry_precision_changed=False,
             additional_internal_block_recomputation=True, bitwise_CUDA_equivalence_measured=False,
             RNG_scope="Torch CPU plus tensor-argument device IDs, captured autocast; no new internal device",
             determinism_limit="official saved-tensor metadata checks are not a bitwise gradient proof")
+
+    @staticmethod
+    def route(session, transformer):
+        from particle_sliders.backends import FrozenResponseAdapter
+        from ps_ltx25_native.adapter import TextConnectorLoRA
+        from ps_ltx25_native.native import NativeVideoResponse
+
+        route_sources = {"TextConnectorLoRA": source_record(TextConnectorLoRA),
+                         "NativeVideoResponse": source_record(NativeVideoResponse),
+                         "FrozenResponseAdapter": source_record(FrozenResponseAdapter)}
+        require(all(route_sources[key]["sha256"] == digest for key, digest in ROUTE_SOURCES.items())
+                and type(session.game.network) is TextConnectorLoRA
+                and type(session.game.backend) is NativeVideoResponse,
+                "exact original TE/video-connector-only LoRA response path")
+        require(all(id(host) not in {id(module) for module in transformer.modules()}
+                    for _, host in session.game.network._hosts),
+                "no dynamic adapter host inside a recomputed DiT block")
+        return route_sources, "TE/video-connector hooks run before DiT; original differentiable conditions are block inputs; no host inside replay"
+
+    def enable(self):
+        self.transformer.enable_gradient_checkpointing()
 
     def _emit(self, value):
         self.events.append(deepcopy(value))
@@ -162,9 +171,7 @@ class OfficialLTXCheckpointing:
         self._active = True
         metrics, primary = None, None
         try:
-            # The pinned official default sets use_reentrant=False and keeps
-            # Torch's preserve_rng_state=True; no alternate function is passed.
-            self.transformer.enable_gradient_checkpointing()
+            self.enable()
             actual = [dict(module=name, gradient_checkpointing=module.gradient_checkpointing,
                            checkpoint_function=function_record(module._gradient_checkpointing_func))
                       for name, module in self._modules if hasattr(module, "gradient_checkpointing")]

@@ -29,6 +29,7 @@ def main(argv=None, *, admission=None):
     if a.command == "check":
         from .sources import validate_factory
         print(json.dumps(dict(captured_factory=validate_factory(), owner_injected=True,
+                              default_training_formulation="anima-2b-v2",
                               public_native_software_validation=None, new_public_pretrained_or_quality_proof=False), indent=2))
         return
     if admission is None:

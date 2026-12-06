@@ -1,13 +1,17 @@
 # Native LTX 2.5
 
-This package runs the full LTX 2.5 video response with Particle Sliders
-core 0.16.0 and the released ParticleGAN 0.16.0. Training and inference use
-RAW weights and the stock Unified v17 formulation. The critic computes
-native Conv3d video and Conv1d context features from the existing two-axis
-parameter layout.
+Fresh owner-injected training defaults to `anima-2b-v2` on ParticleGAN 0.16.2.
+The rank-16, alpha-8 cycle28 branches share a 256 × 4 bank across video
+self-attention and text cross-attention Q/K/V/O on every DiT block. The
+width-128, spectrally normalized paired critic compares candidate and target
+against the same neutral at each video position. It sees the full native
+B,C,T,H,W response, with common noise at sigma 0.15 under stock Unified v17.
+Optimizer checkpoints and inference exports use current RAW weights.
 
-Use a fresh cohort with this package. Its optimizer and critic checkpoint
-shapes are part of its source identity. For ParticleGAN 0.11.1 FULL and RAW
+The published ParticleGAN 0.16.0 text/connector cohort retains its strict
+source and runtime checks. To replay or resume one of those runs, use its
+pinned [0.16.0 native environment](https://github.com/HyperGAN/ltx25-particle-sliders/tree/f3c5d866a3b9f59455ae8b170d1cb7271e386cbd/backends/ltx25-native).
+For ParticleGAN 0.11.1 FULL and RAW
 artifacts, install the [previous native package](https://github.com/HyperGAN/ltx25-particle-sliders/tree/61d47869abbdb26f07420888de9d4a2be7db28d7/backends/ltx25-native).
 [Original native checkout](https://github.com/HyperGAN/ltx25-particle-sliders/blob/ffc51b2df3c0644c6cd763fda8cb43f55c59436b/backends/ltx25-native95/README.md)
 
@@ -34,7 +38,8 @@ loading the model. The execution API requires a runner-supplied
 
 ## Train or resume
 
-Use backend `ltx25_native_video` and explicitly set `ema_decay=None`
+Use backend `ltx25_native_video` or its explicit paired identifier
+`ltx25_native_video_paired` and set `ema_decay=None`
 in your `SessionConfig`. Provide the model and cache directories and their
 lock hashes. The owned training profile uses two GPUs, a 768 by 512 pixel
 video at 24 fps with 17 frames, and the original rank-4 text and video

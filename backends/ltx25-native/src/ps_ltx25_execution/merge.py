@@ -4,6 +4,9 @@ from pathlib import Path
 MODEL = "ltx-2.5"
 # Each archive uses its own native factory and source identity.
 PROFILES = {
+    "ltx25_native_video_paired": (
+        "ltx25-full-video-velocity-paired-form-v1", "ltx25-native-video-dit-attn1-attn2-qkvo-cycle28-v1",
+    ),
     "ltx25_native_video": (
         "ltx25-native-full-video-velocity-frozen-neutral-audio-v3",
         "ltx25-native-gemma4-te4-video-connectors-r4-a4-v5",
@@ -20,6 +23,13 @@ def _cohort(spec):
 
     identity, configuration = spec["identity"], spec["configuration"]
     profile = (identity["protocol"], configuration.get("source_profile"))
+    if spec["backend"] == "ltx25_native_video_paired":
+        from particle_sliders.anima_v2 import geometry
+        if (profile != PROFILES[spec["backend"]] or configuration["architecture"] != geometry()
+                or identity["model"].get("model_id") != MODEL_ID or identity["model"].get("revision") != MODEL_REVISION
+                or identity["network_schema"].get("particles") != [[256, 4], "torch.float32"]):
+            raise ValueError("Invalid particle bank, architecture or frozen LTX video model for this paired union")
+        return digest(dict(spec, configuration={k:v for k,v in configuration.items() if k != "initialization"}))
     if (profile != PROFILES.get(spec["backend"])
             or (configuration.get("rank"), configuration.get("alpha")) != (4, 4.)
             or identity["model"].get("model_id") != MODEL_ID
@@ -56,6 +66,9 @@ def install(session, packets, weights):
     from particle_slider_merging.lora import concat_factors
 
     network = session.binding.network
+    if hasattr(network, "particles"):
+        from .paired import install_paired_union
+        return install_paired_union(network, packets, weights)
     replacements = []
     for index, branch in enumerate(network.branches):
         prefix = f"branches.{index}."
@@ -90,7 +103,8 @@ def open_merged(artifact, *, options=None, operation="render", required_geometry
 
     def identity(packet):
         spec = packet["specification"]
-        if required_backend is not None and spec["backend"] != required_backend:
+        allowed = (required_backend,) if isinstance(required_backend, str) else required_backend
+        if allowed is not None and spec["backend"] not in allowed:
             raise ValueError("This LTX owner requires weights from its own native factory")
         if required_geometry is not None and spec["configuration"]["geometry"] != required_geometry:
             raise ValueError("The captured LTX geometry differs from the merged adapter")
