@@ -131,18 +131,26 @@ def select_training(config, packet):
     """Resolve historical FULLs from their exact config. Fresh native requests use paired video attention."""
     from particle_sliders.lifecycle import SessionConfig
     from ps_ltx25_native.contracts import BACKEND_NAME
-    paired_name = "ltx25_native_video_paired"
+    original_paired, paired_field = "ltx25_native_video_paired", "ltx25_native_video_paired_field"
+    known = (BACKEND_NAME, original_paired, paired_field)
     opts = config.options
     requested = opts.pop("training_formulation", None)
-    if config.backend not in (BACKEND_NAME, paired_name) or requested not in (None, "legacy", "anima-2b-v2"):
+    if config.backend not in known or requested not in (None, "legacy", "anima-2b-v2"):
         raise ValueError("Unknown LTX native training profile")
-    saved_backend = packet["manifest"]["config"]["backend"] if packet is not None else None
-    name = paired_name if config.backend == paired_name or requested == "anima-2b-v2" else (
-        BACKEND_NAME if requested == "legacy" else saved_backend or paired_name)
-    if (name not in (BACKEND_NAME, paired_name) or (saved_backend is not None and saved_backend != name)
-            or (requested == "legacy" and name == paired_name)):
-        raise ValueError("LTX FULL profile differs from requested training formulation")
-    if name == paired_name:
+    saved = packet["manifest"]["config"]["backend"] if packet is not None else None
+    if saved is not None:
+        if (saved not in known or config.backend not in (BACKEND_NAME, saved)
+                or requested == "legacy" and saved != BACKEND_NAME
+                or requested == "anima-2b-v2" and saved == BACKEND_NAME):
+            raise ValueError("LTX FULL profile differs from requested training formulation")
+        name = saved
+    elif requested == "legacy":
+        if config.backend != BACKEND_NAME:
+            raise ValueError("Legacy training requires the historical LTX backend")
+        name = BACKEND_NAME
+    else:
+        name = paired_field
+    if name != BACKEND_NAME:
         opts["training_formulation"] = "anima-2b-v2"
     return SessionConfig(name, config.cohort, **opts)
 
@@ -167,10 +175,14 @@ def open_training(config, *, admission, resume=None, execution_profile=STORAGE):
     if packet is not None:
         _check_packet(packet)
     config = select_training(config, packet)
-    if config.backend == "ltx25_native_video_paired":
-        from . import paired as lifecycle
+    if config.backend in ("ltx25_native_video_paired", "ltx25_native_video_paired_field"):
+        from . import paired
         from .paired import PairedCheckpointing as OfficialLTXCheckpointing
-        lifecycle.verify_runtime()
+        paired.verify_runtime()
+        if config.backend == paired.NAME:
+            lifecycle = paired
+        else:
+            from . import video_field as lifecycle
     lifecycle.validate_options(config.options)
     runtime = storage = session = owned = None
     primary = None
@@ -252,6 +264,8 @@ def render_latents(artifact, *, admission, options, prompt, seed=7, strength=1.,
     packet = None if merged else read_inference(artifact)
     if packet is not None and packet["specification"]["backend"] == "ltx25_native_video_paired":
         from .paired import NATIVE_BACKEND
+    elif packet is not None and packet["specification"]["backend"] == "ltx25_native_video_paired_field":
+        from .video_field import NATIVE_BACKEND
     if packet is not None and packet["specification"]["configuration"]["geometry"] != GEOMETRY:
         raise ValueError("the captured full17-frame768x512 RAW geometry is required before construction")
     output = Path(output)
@@ -268,7 +282,7 @@ def render_latents(artifact, *, admission, options, prompt, seed=7, strength=1.,
                 if merged:
                     from .merge import open_merged
                     session = open_merged(artifact, required_geometry=GEOMETRY,
-                                          required_backend=(NATIVE_BACKEND.name, "ltx25_native_video_paired"), **request)
+                                          required_backend=(NATIVE_BACKEND.name, "ltx25_native_video_paired", "ltx25_native_video_paired_field"), **request)
                 else:
                     session = open_inference(packet, backend=NATIVE_BACKEND, **request)
             values = [cell.cell_contents for cell in (session.binding.close.__closure__ or ())]

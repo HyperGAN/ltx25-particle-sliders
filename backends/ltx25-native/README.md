@@ -4,8 +4,12 @@ Fresh owner-injected training defaults to `anima-2b-v2` on ParticleGAN 0.16.2.
 The rank-16, alpha-8 cycle28 branches share a 256 × 4 bank across video
 self-attention and text cross-attention Q/K/V/O on every DiT block. The
 width-128, spectrally normalized paired critic compares candidate and target
-against the same neutral at each video position. It sees the full native
-B,C,T,H,W response, with common noise at sigma 0.15 under stock Unified v17.
+against the same neutral at each video position, with common noise at
+sigma 0.15 under stock Unified v17. The DiT predicts a full B,C,T,H,W
+velocity. During training, ParticleGAN sees its contiguous B,C,T×H,W view
+so the stock image penalty can handle long video fields. Each frame, row
+and column retains its own position. Native evaluation and RAW replay
+return the original five-dimensional video.
 Optimizer checkpoints and inference exports use current RAW weights.
 
 The published ParticleGAN 0.16.0 text/connector cohort retains its strict
@@ -39,11 +43,11 @@ loading the model. The execution API requires a runner-supplied
 ## Train or resume
 
 Use backend `ltx25_native_video` or its explicit paired identifier
-`ltx25_native_video_paired` and set `ema_decay=None`
+`ltx25_native_video_paired_field` and set `ema_decay=None`
 in your `SessionConfig`. Provide the model and cache directories and their
 lock hashes. The owned training profile uses two GPUs, a 768 by 512 pixel
-video at 24 fps with 17 frames, and the original rank-4 text and video
-connector adapters. The runner owns device leases, memory limits, live
+video at 24 fps with 17 frames, and the cycle28 video attention adapters.
+Historical FULL and RAW artifacts select their original registered backend. The runner owns device leases, memory limits, live
 checks, termination, and resource cleanup.
 
 ```python
