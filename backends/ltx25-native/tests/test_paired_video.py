@@ -64,8 +64,9 @@ def test_paired_train_resume_and_replay(tmp_path, monkeypatch):
     with video_field.open_training(config, runtime=runtime) as run:
         game = run.game
         assert game.signature["formulation"] == recipe() and game.critic.channels == 128
+        assert game.signature["pg_version"] == "0.17.0"
         assert len(game.network.names) == 8 and not any("audio" in n for n in game.network.names)
-        # The owner's 147,456 scalars exercise PG 0.16.2's >8,192-coordinate penalty.
+        # The owner's 147,456 scalars exercise ParticleGAN's >8,192-coordinate penalty.
         assert game.response_shape == (1, 128, 48, 24) and game.sigma == .15
         assert game.signature["backend"]["response_geometry"] == [1, 128, 3, 16, 24]
         row = game.rows[0]

@@ -1,6 +1,6 @@
 # Native LTX 2.5
 
-Fresh owner-injected training defaults to `anima-2b-v2` on ParticleGAN 0.16.2.
+Fresh owner-injected training defaults to `anima-2b-v2` on ParticleGAN 0.17.0.
 The rank-16, alpha-8 cycle28 branches share a 256 × 4 bank across video
 self-attention and text cross-attention Q/K/V/O on every DiT block. The
 width-128, spectrally normalized paired critic compares candidate and target
@@ -11,6 +11,8 @@ so the stock image penalty can handle long video fields. Each frame, row
 and column retains its own position. Native evaluation and RAW replay
 return the original five-dimensional video.
 Optimizer checkpoints and inference exports use current RAW weights.
+
+The previous paired runtime admitted source-bound ParticleGAN 0.16.2 FULL and RAW packets. Use its pinned source for those packets. [ParticleGAN 0.16.2 LTX source](https://github.com/HyperGAN/ltx25-particle-sliders/tree/08e2670ed006dd040c93a24172f086da2b920e19/backends/ltx25-native)
 
 The published ParticleGAN 0.16.0 text/connector cohort retains its strict
 source and runtime checks. To replay or resume one of those runs, use its
