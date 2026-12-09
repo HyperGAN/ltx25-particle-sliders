@@ -11,7 +11,7 @@ core 0.16.0 and ParticleGAN 0.16.0. It exercises synthetic video-field training,
 exact FULL resume and RAW response inference with a framewise Conv2d critic.
 
 The native LTX 2.5 owner package defaults to the cycle28 generator, paired-form
-critic and ParticleGAN 0.16.2 Unified v17. Both video attention layers in every
+critic and Unified v17 on ParticleGAN 0.17.0. Both video attention layers in every
 DiT block receive Q/K/V/O branches. Older FULL and RAW artifacts retain their
 original source-verified product environments. [Native setup and replay](backends/ltx25-native/README.md)
 
