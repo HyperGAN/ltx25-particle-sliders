@@ -1,30 +1,21 @@
-"""Paired-form joint2 training on the native B,C,T,H,W video velocity of the joint LTX DiT.
+"""Native joint2 pieces on the B,C,T,H,W video velocity of the joint LTX DiT.
 
-Fresh paired training uses the shared-core joint2 winner (particle-joint2-r16-v1).
-The cycle28 backend in paired.py stays byte-identical: archived RAWs and FULLs
+joint2 trains and replays through video_field_joint2, which shows ParticleGAN the
+folded B,C,T*H,W view its large-field penalty needs, so it has no 5D backend of its
+own. The cycle28 backend in paired.py stays byte-identical: archived RAWs and FULLs
 bind the source of that file, so they keep loading through it unchanged.
 """
 from dataclasses import replace
 
 import torch
 from particle_sliders import joint2 as recipe
-from particle_sliders.joint2_attachment import (
-    NativeConstruction, PairedFieldRows, SharedNetAttentionAdapter, open_native_training, paired_native_game,
-)
+from particle_sliders.joint2_attachment import NativeConstruction, SharedNetAttentionAdapter
 from particle_sliders.backends import FrozenResponseAdapter
-from particle_sliders.inference import InferenceBackend, InferenceBinding, native_identity
-from particle_sliders.lifecycle import Binding, native_cleanup
-from particle_sliders.paired_profiles import seeded
-from particle_sliders.response import ResponseBackend
-from particle_sliders.restoration import _restore_all
 from ps_ltx25_native import contracts, lifecycle
-from ps_ltx25_native.cache import CachedResponses
 from ps_ltx25_native.native import NativeVideoResponse
-from ps_ltx25_native.render import observation, render_video
 from .checkpointing import OfficialLTXCheckpointing, require, source_record
 from .paired import PROTOCOL, checkpoint_with_scale, video_projections
 
-NAME = "ltx25_native_video_paired_joint2"
 SOURCE = "ltx25-native-video-dit-attn1-attn2-qkvo-joint2-v1"
 
 
@@ -91,40 +82,6 @@ def preflight(options, request, staged):
         raise ValueError("Borrowed LTX runtime placement or precision differs")
 
 
-def prepare(options, *, runtime=None, construction):
-    verify_runtime()
-    owns = runtime is None
-    runtime = lifecycle.runtime_from(options) if owns else runtime
-    restores = [native_cleanup(module) for module in (runtime.transformer, runtime.text_encoder, runtime.connectors)]
-    adapter = None
-
-    def close():
-        _restore_all([*([] if adapter is None else [adapter.close]), *reversed(restores),
-                      *([runtime.close] if owns else [])])
-        restores.clear()
-
-    try:
-        shape = contracts.response_shape(options)
-        native_rows = CachedResponses(options["cache_dir"], runtime, options["cache_index_sha256"], contracts.geometry(options))
-        rows = PairedFieldRows(native_rows, channel_axis=1)
-        devices = sorted({dev.index for dev in (runtime.device, runtime.dit_device) if dev.type == "cuda"})
-        with seeded(options.get("seed", 7), devices):
-            adapter = adapter_for(runtime)
-            critic = critic_for(shape[1]).to(runtime.dit_device)
-            backend = PairedVideoResponse(runtime, adapter, shape)
-            game = paired_native_game(backend, adapter, rows, critic, construction, response_domain="continuous_field")
-        configuration = dict(geometry=contracts.geometry(options), source_profile=SOURCE, architecture=recipe.geometry(),
-                             targets=list(adapter.names), initialization=backend.fresh_initialization,
-                             weight_policy=contracts.WEIGHT_POLICY)
-        spec = NATIVE_BACKEND.specification(backend, model_identity=runtime.identity, protocol=PROTOCOL,
-                                            configuration=configuration)
-        return Binding(game, close, inference=spec, before_update=lambda _: bool(native_rows.identity()),
-                       observation=lambda: observation(runtime))
-    except BaseException as error:
-        _restore_all([close], primary=error)
-        raise
-
-
 def validate_inference(options, spec):
     from pathlib import Path
     if (set(options) - {"model_dir", "model_lock_sha256", "text_device", "dit_device", "base_precision"}
@@ -138,49 +95,6 @@ def validate_inference(options, spec):
             or c["source_profile"] != SOURCE or c["weight_policy"] != contracts.WEIGHT_POLICY
             or contracts.geometry(c["geometry"]) != c["geometry"] or c["initialization"].get("formulation") != recipe.PROFILE):
         raise ValueError("Paired LTX RAW formulation or model geometry differs")
-
-
-def prepare_inference(options, spec):
-    verify_runtime()
-    validate_inference(options, spec)
-    runtime = lifecycle.runtime_from(options)
-    adapter = None
-
-    def close():
-        _restore_all([*([] if adapter is None else [adapter.close]), runtime.close])
-
-    try:
-        with torch.random.fork_rng(devices=[]):
-            adapter = adapter_for(runtime)
-        if list(adapter.names) != spec.configuration["targets"]:
-            raise ValueError("Paired RAW video attention placement differs from this DiT")
-        g = spec.configuration["geometry"]
-        backend = PairedVideoResponse(runtime, adapter, contracts.response_shape(g))
-        backend.fresh_initialization = spec.configuration["initialization"]
-        identity = native_identity(backend, model_identity=runtime.identity, protocol=PROTOCOL)
-
-        def response(*, strength, seed, condition, latent, timestep):
-            with adapter.scaled(strength):
-                return backend._velocity(condition, latent, torch.as_tensor(timestep)).detach().clone()
-
-        def render(*, strength, seed, prompt, images=None, output_type="pil"):
-            if images is not None:
-                raise ValueError("This native LTX sampler accepts a text prompt")
-            return render_video(runtime, adapter, g, prompt=prompt, strength=strength, seed=seed, output_type=output_type)
-        return InferenceBinding(adapter, identity, close, response=response, render=render, observation=lambda: observation(runtime))
-    except BaseException as error:
-        _restore_all([close], primary=error)
-        raise
-
-
-NATIVE_BACKEND = InferenceBackend(NAME, replace(lifecycle.INFERENCE_CAPABILITIES, generator_arm="routed_particle_gan"),
-                                  prepare_inference, validate_inference, preflight=lifecycle.preflight_inference)
-BACKEND = ResponseBackend(NAME, capabilities({}), prepare, validate_options, configure_capabilities=capabilities,
-                          preflight=preflight)
-
-
-def open_training(config, *, resume=None, **staged):
-    return open_native_training(BACKEND, config, resume=resume, **staged)
 
 
 class PairedCheckpointing(OfficialLTXCheckpointing):

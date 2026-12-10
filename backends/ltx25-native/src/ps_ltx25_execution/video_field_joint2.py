@@ -122,8 +122,8 @@ def prepare_inference(options, spec):
         raise
 
 
-NATIVE_BACKEND = InferenceBackend(NAME, paired.NATIVE_BACKEND.capabilities, prepare_inference,
-                                  paired.validate_inference, preflight=lifecycle.preflight_inference)
+NATIVE_BACKEND = InferenceBackend(NAME, replace(lifecycle.INFERENCE_CAPABILITIES, generator_arm="routed_particle_gan"),
+                                  prepare_inference, paired.validate_inference, preflight=lifecycle.preflight_inference)
 BACKEND = ResponseBackend(NAME, capabilities({}), prepare, paired.validate_options,
                           configure_capabilities=capabilities, preflight=paired.preflight)
 

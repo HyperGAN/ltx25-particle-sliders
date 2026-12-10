@@ -18,7 +18,6 @@ CYCLE28_FORMULATION = "anima-2b-v2"
 PAIRED_BACKENDS = {
     "ltx25_native_video_paired": CYCLE28_FORMULATION,
     "ltx25_native_video_paired_field": CYCLE28_FORMULATION,
-    "ltx25_native_video_paired_joint2": FRESH_FORMULATION,
     "ltx25_native_video_paired_field_joint2": FRESH_FORMULATION,
 }
 FIELD_BACKENDS = {CYCLE28_FORMULATION: "ltx25_native_video_paired_field",
@@ -28,10 +27,10 @@ FIELD_BACKENDS = {CYCLE28_FORMULATION: "ltx25_native_video_paired_field",
 def paired_modules(name):
     """Return the (paired, lifecycle) modules that own one paired backend name."""
     if PAIRED_BACKENDS[name] == FRESH_FORMULATION:
-        from . import paired_joint2 as paired, video_field_joint2 as field
-    else:
-        from . import paired, video_field as field
-    return paired, paired if name == paired.NAME else field
+        from . import paired_joint2, video_field_joint2
+        return paired_joint2, video_field_joint2
+    from . import paired, video_field
+    return paired, paired if name == paired.NAME else video_field
 
 
 def runtime_policy(owner, profile=STORAGE):
