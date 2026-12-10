@@ -12,9 +12,9 @@ from particle_sliders.joint2_attachment import (
     NativeConstruction, PairedFieldRows, SharedNetAttentionAdapter, open_native_training, paired_native_game,
 )
 from particle_sliders.backends import FrozenResponseAdapter
-from particle_sliders.field_critic import seed_initialization_rng
 from particle_sliders.inference import InferenceBackend, InferenceBinding, native_identity
 from particle_sliders.lifecycle import Binding, native_cleanup
+from particle_sliders.paired_profiles import seeded
 from particle_sliders.response import ResponseBackend
 from particle_sliders.restoration import _restore_all
 from ps_ltx25_native import contracts, lifecycle
@@ -108,8 +108,7 @@ def prepare(options, *, runtime=None, construction):
         native_rows = CachedResponses(options["cache_dir"], runtime, options["cache_index_sha256"], contracts.geometry(options))
         rows = PairedFieldRows(native_rows, channel_axis=1)
         devices = sorted({dev.index for dev in (runtime.device, runtime.dit_device) if dev.type == "cuda"})
-        with torch.random.fork_rng(devices=devices):
-            seed_initialization_rng(options.get("seed", 7), devices)
+        with seeded(options.get("seed", 7), devices):
             adapter = adapter_for(runtime)
             critic = critic_for(shape[1]).to(runtime.dit_device)
             backend = PairedVideoResponse(runtime, adapter, shape)
