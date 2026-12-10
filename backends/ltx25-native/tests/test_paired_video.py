@@ -3,16 +3,25 @@ import torch
 from torch import nn
 import pytest
 
-from particle_sliders.anima_v2 import PROFILE, PairedFormCritic, geometry as recipe, pair_condition
-from particle_sliders.anima_v2_attachment import PairedFieldRows
+import hashlib
+from pathlib import Path
+
+from particle_sliders import anima_v2 as cycle28
+from particle_sliders.anima_v2 import PairedFormCritic
+from particle_sliders.joint2 import PROFILE, JointComparatorCritic, geometry as recipe, pair_condition
+from particle_sliders.joint2_attachment import PairedFieldRows, SharedNetAttentionAdapter
 from particle_sliders.backends import PreparedResponse
 from particle_sliders.inference import open_inference
 from particle_sliders.lifecycle import SessionConfig
-from ps_ltx25_execution import paired, video_field
+from ps_ltx25_execution import paired, paired_joint2, video_field, video_field_joint2
 from ps_ltx25_execution.api import GEOMETRY, select_training
 from ps_ltx25_native import lifecycle
 from ps_ltx25_native.contracts import BACKEND_NAME, MODEL_ID, MODEL_REVISION
 from test_native_runtime import TinyLTX, write_cache
+
+# Fresh runs train joint2; archived cycle28 FULLs and RAWs keep their own backend.
+FORMULATIONS = [pytest.param(PROFILE, paired_joint2, id="joint2"),
+                pytest.param(cycle28.PROFILE, paired, id="cycle28")]
 
 
 class VideoDiT(nn.Module):
@@ -60,10 +69,13 @@ def test_paired_train_resume_and_replay(tmp_path, monkeypatch):
                    steps=3, ema_decay=None, base_precision="float32", **GEOMETRY)
     options["cache_index_sha256"] = write_cache(cache, runtime, options)
     config = select_training(SessionConfig(BACKEND_NAME, "paired-test", **options), None)
-    assert config.backend == video_field.NAME and config.options["training_formulation"] == PROFILE
-    with video_field.open_training(config, runtime=runtime) as run:
+    assert config.backend == video_field_joint2.NAME and config.options["training_formulation"] == PROFILE
+    with video_field_joint2.open_training(config, runtime=runtime) as run:
         game = run.game
         assert game.signature["formulation"] == recipe() and game.critic.channels == 128
+        assert isinstance(game.critic, JointComparatorCritic) and isinstance(game.network, SharedNetAttentionAdapter)
+        assert len({id(branch.net) for branch in game.network.branches}) == 1
+        assert game.signature["backend"]["source_profile"] == paired_joint2.SOURCE
         assert game.signature["pg_version"] == "0.17.0"
         assert len(game.network.names) == 8 and not any("audio" in n for n in game.network.names)
         # The owner's 147,456 scalars exercise ParticleGAN's >8,192-coordinate penalty.
@@ -81,7 +93,7 @@ def test_paired_train_resume_and_replay(tmp_path, monkeypatch):
         assert not torch.equal(expected.flatten(2, 3), row.neutral)
 
     assert select_training(config, before) == config
-    with video_field.open_training(config, runtime=VideoRuntime(), resume=before) as resumed:
+    with video_field_joint2.open_training(config, runtime=VideoRuntime(), resume=before) as resumed:
         assert resumed.step() == metrics
         assert resumed.export_inference(selection="raw")["sha256"] == raw["sha256"]
     monkeypatch.setattr(lifecycle, "runtime_from", lambda _: VideoRuntime())
@@ -97,7 +109,7 @@ def test_paired_train_resume_and_replay(tmp_path, monkeypatch):
     sources = [dict(path=str(tmp_path / "raw1.pt"), weight=.7), dict(path=str(tmp_path / "raw2.pt"), weight=-1.)]
     merge(dict(model="ltx-2.5", sources=sources, output=str(merged), options={}))
     with open_merged(merged, operation="response", native_request=request, options=local,
-                     required_backend=(BACKEND_NAME, video_field.NAME)) as union:
+                     required_backend=(BACKEND_NAME, video_field_joint2.NAME)) as union:
         assert torch.isfinite(union.response(strength=.5, seed=7, **request)).all()
 
 
@@ -124,31 +136,33 @@ def test_field_keeps_video_coordinates_paired_and_differentiable():
             assert torch.equal(field.neutral[:, :, t * 3 + h], neutral[:, :, t, h])
     cond = rows.conditions([0])
     assert torch.equal(cond, pair_condition(native, neutral))
-    critic = PairedFormCritic(4).eval()
-    sample = torch.randn_like(native).requires_grad_()
-    original = critic(sample, cond)
-    folded = critic(sample.flatten(2, 3), cond)
-    torch.testing.assert_close(original, folded)
-    torch.testing.assert_close(torch.autograd.grad(original.sum(), sample)[0],
-                               torch.autograd.grad(folded.sum(), sample)[0])
+    for critic in (JointComparatorCritic(4).eval(), PairedFormCritic(4).eval()):
+        sample = torch.randn_like(native).requires_grad_()
+        original = critic(sample, cond)
+        folded = critic(sample.flatten(2, 3), cond)
+        torch.testing.assert_close(original, folded)
+        torch.testing.assert_close(torch.autograd.grad(original.sum(), sample)[0],
+                                   torch.autograd.grad(folded.sum(), sample)[0])
 
 
-def test_original_paired_full_and_raw_replay_through_sealed_factory(tmp_path, monkeypatch):
+@pytest.mark.parametrize("formulation, module", FORMULATIONS)
+def test_original_paired_full_and_raw_replay_through_sealed_factory(tmp_path, monkeypatch, formulation, module):
     cache = tmp_path / "cache"
     cache.mkdir()
     runtime = VideoRuntime()
     options = dict(model_dir=str(tmp_path), model_lock_sha256="0" * 64, cache_dir=str(cache),
                    height=64, width=64, frames=9, steps=3, ema_decay=None, base_precision="float32")
     options["cache_index_sha256"] = write_cache(cache, runtime, options)
-    config = SessionConfig(paired.NAME, "original-paired", training_formulation=PROFILE, **options)
-    with paired.open_training(config, runtime=runtime) as original:
+    config = SessionConfig(module.NAME, "original-paired", training_formulation=formulation, **options)
+    with module.open_training(config, runtime=runtime) as original:
+        assert original.game.signature["formulation"]["formulation"] == formulation
         original.step()
         expected = original.evaluate(0)
         row = original.game.rows[0].row
         full, raw = original.checkpoint(), original.export_inference(selection="raw")
     requested = SessionConfig(BACKEND_NAME, "original-paired", **options)
     assert select_training(requested, full) == config
-    with paired.open_training(config, runtime=VideoRuntime(), resume=full) as restored:
+    with module.open_training(config, runtime=VideoRuntime(), resume=full) as restored:
         assert restored.checkpoint()["sha256"] == full["sha256"]
         assert torch.equal(restored.evaluate(0), expected)
     monkeypatch.setattr(lifecycle, "runtime_from", lambda _: VideoRuntime())
@@ -158,11 +172,12 @@ def test_original_paired_full_and_raw_replay_through_sealed_factory(tmp_path, mo
         assert torch.equal(archived.response(strength=1., seed=7, **request), expected)
 
 
-def test_checkpointed_video_adapters_bind_forward_strength_until_backward():
+@pytest.mark.parametrize("formulation, module", FORMULATIONS)
+def test_checkpointed_video_adapters_bind_forward_strength_until_backward(formulation, module):
     model = VideoDiT()
     runtime = VideoRuntime()
     runtime.transformer = model
-    adapter = paired.adapter_for(runtime)
+    adapter = module.adapter_for(runtime)
     with torch.no_grad():
         for branch in adapter.branches:
             nn.init.normal_(branch.up.weight)
@@ -170,7 +185,7 @@ def test_checkpointed_video_adapters_bind_forward_strength_until_backward():
     owned = tuple(adapter.parameters())
     with adapter.scaled(-.5):
         direct = torch.autograd.grad(model(x).sum(), owned)
-        result = paired.checkpoint_with_scale(adapter, model, x)
+        result = module.checkpoint_with_scale(adapter, model, x)
     assert adapter.scale == 1.
     replay = torch.autograd.grad(result.sum(), owned)
     for actual, expected in zip(replay, direct, strict=True):
@@ -183,16 +198,45 @@ def test_archived_full_uses_its_sealed_backend():
     packet = {"manifest": {"config":old.as_dict()}}
     assert select_training(old, packet) == old
     assert select_training(SessionConfig(BACKEND_NAME,"historical",training_formulation="legacy"), None) == old
-    with pytest.raises(ValueError, match="differs"):
-        select_training(SessionConfig(BACKEND_NAME,"historical",training_formulation=PROFILE), packet)
+    for formulation in (PROFILE, cycle28.PROFILE):
+        with pytest.raises(ValueError, match="differs"):
+            select_training(SessionConfig(BACKEND_NAME,"historical",training_formulation=formulation), packet)
 
 
-def test_merged_cycle28_leaves_keep_independent_banks_and_signed_scale():
+def test_fresh_requests_train_joint2_and_archived_paired_fulls_keep_cycle28():
+    fresh = select_training(SessionConfig(BACKEND_NAME, "fresh"), None)
+    assert fresh.backend == video_field_joint2.NAME and fresh.options["training_formulation"] == PROFILE
+    for name in (video_field.NAME, paired.NAME):
+        archived = SessionConfig(name, "archived", training_formulation=cycle28.PROFILE)
+        packet = {"manifest": {"config": archived.as_dict()}}
+        assert select_training(SessionConfig(BACKEND_NAME, "archived"), packet) == archived
+        with pytest.raises(ValueError, match="differs"):
+            select_training(SessionConfig(BACKEND_NAME, "archived", training_formulation=PROFILE), packet)
+    explicit = select_training(SessionConfig(BACKEND_NAME, "c28", training_formulation=cycle28.PROFILE), None)
+    assert explicit.backend == video_field.NAME and explicit.options["training_formulation"] == cycle28.PROFILE
+
+
+def test_archived_cycle28_factories_stay_byte_identical():
+    # Archived RAWs and FULLs bind the sha256 of these files; any edit orphans them.
+    root = Path(paired.__file__).parent
+    assert {name: hashlib.sha256((root / name).read_bytes()).hexdigest()
+            for name in ("paired.py", "video_field.py")} == {
+        "paired.py": "514fe1604fd156b891c36125c1194914a37f2f9406f233bc1ff949d85047bfa4",
+        "video_field.py": "814635ef095ecfbfe6226c7b50afcdf29191f9dba6be044f2e2b628fada9b6e5"}
+
+
+@pytest.mark.parametrize("formulation, module", FORMULATIONS)
+def test_merged_paired_leaves_keep_independent_banks_and_signed_scale(formulation, module):
     from types import SimpleNamespace
     from ps_ltx25_execution.merge import install
 
     runtime = VideoRuntime()
-    first, second = paired.adapter_for(runtime), paired.adapter_for(runtime)
+    first, second = module.adapter_for(runtime), module.adapter_for(runtime)
+    if formulation == PROFILE:
+        # Each joint2 leaf brings its own shared mixing net as well as its own bank.
+        with torch.no_grad():
+            for parameter in second.net.parameters():
+                parameter.add_(torch.randn_like(parameter))
     second.close()
     with torch.no_grad():
         for network in (first, second):

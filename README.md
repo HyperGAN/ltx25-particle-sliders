@@ -1,8 +1,9 @@
 # LTX 2.5 particle sliders
 
 Fresh native owner training uses two GPUs for the full 17-frame, 768 × 512 video
-response. The full model configuration has 59,193,856 trainable cycle28 generator
-parameters and 49,537 paired critic parameters. Peak VRAM for this release has
+response. The full model configuration has 50,982,032 trainable joint2 shared-net
+generator parameters and 65,921 joint2 critic parameters (the archived cycle28
+configuration had 59,193,856 and 49,537). Peak VRAM for this release has
 yet to be measured. The earlier BF16 training estimates of 48/80 GiB describe
 split placement without block checkpointing or offload. [Memory budget](MEMORY.md)
 
@@ -10,10 +11,12 @@ The [isolated CPU preview](backends/ltx25-modern/README.md) uses Particle Slider
 core 0.16.0 and ParticleGAN 0.16.0. It exercises synthetic video-field training,
 exact FULL resume and RAW response inference with a framewise Conv2d critic.
 
-The native LTX 2.5 owner package defaults to the cycle28 generator, paired-form
-critic and Unified v17 on ParticleGAN 0.17.0. Both video attention layers in every
-DiT block receive Q/K/V/O branches. Older FULL and RAW artifacts retain their
-original source-verified product environments. [Native setup and replay](backends/ltx25-native/README.md)
+The native LTX 2.5 owner package defaults to the joint2 winner
+(`particle-joint2-r16-v1`): shared-net rank-16 branches with one width-384 mixing
+net, the antisymmetric joint2 critic and Unified v17 on core 0.17.0 and
+ParticleGAN 0.17.0. Both video attention layers in every DiT block receive
+Q/K/V/O branches. Archived cycle28 paired FULLs and RAWs still resume and load.
+Older FULL and RAW artifacts retain their original source-verified product environments. [Native setup and replay](backends/ltx25-native/README.md)
 
 The legacy UNI trainer publishes its sample grid with the Diffusers MP4 encoder
 and PyAV. Its training receipt and grid manifest record the SHA256 of the

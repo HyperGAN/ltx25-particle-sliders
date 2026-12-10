@@ -1,11 +1,16 @@
 # Native LTX 2.5
 
-Fresh owner-injected training defaults to `anima-2b-v2` on ParticleGAN 0.17.0.
-The rank-16, alpha-8 cycle28 branches share a 256 × 4 bank across video
-self-attention and text cross-attention Q/K/V/O on every DiT block. The
-width-128, spectrally normalized paired critic compares candidate and target
-against the same neutral at each video position, with common noise at
-sigma 0.15 under stock Unified v17. The DiT predicts a full B,C,T,H,W
+Fresh owner-injected training defaults to `particle-joint2-r16-v1`, the current
+leaderboard winner, on Particle Sliders core 0.17.0 and ParticleGAN 0.17.0.
+Rank-16, alpha-8 shared-net branches share a 256 × 4 bank and one width-384
+mixing net across video self-attention and text cross-attention Q/K/V/O on
+every DiT block. Each branch keeps its own down, router and zero-initialized
+up. The width-128 joint2 critic reads each [candidate, target, neutral]
+triplet at every video position in one spectrally normalized encoder and
+scores `0.5 * (J(c, t, n) - J(t, c, n))`, mean-pooled, so the target itself
+scores exactly zero. Common noise is sigma 0.15 under stock Unified v17.
+Archived `anima-2b-v2` (cycle28) paired FULLs resume with their recorded
+formulation, and their RAWs replay and merge as before. The DiT predicts a full B,C,T,H,W
 velocity. During training, ParticleGAN sees its contiguous B,C,T×H,W view
 so the stock image penalty can handle long video fields. Each frame, row
 and column retains its own position. Native evaluation and RAW replay
@@ -45,11 +50,15 @@ loading the model. The execution API requires a runner-supplied
 ## Train or resume
 
 Use backend `ltx25_native_video` or its explicit paired identifier
-`ltx25_native_video_paired_field` and set `ema_decay=None`
+`ltx25_native_video_paired_field_joint2` and set `ema_decay=None`
 in your `SessionConfig`. Provide the model and cache directories and their
 lock hashes. The owned training profile uses two GPUs, a 768 by 512 pixel
-video at 24 fps with 17 frames, and the cycle28 video attention adapters.
-Historical FULL and RAW artifacts select their original registered backend. The runner owns device leases, memory limits, live
+video at 24 fps with 17 frames, and the joint2 shared-net video attention adapters.
+Historical FULL and RAW artifacts select their original registered backend.
+The cycle28 backends `ltx25_native_video_paired` and
+`ltx25_native_video_paired_field` stay registered with byte-identical factory
+files, because archived artifacts bind those files' hashes. Pass
+`training_formulation="anima-2b-v2"` to train cycle28 on purpose. The runner owns device leases, memory limits, live
 checks, termination, and resource cleanup.
 
 ```python
