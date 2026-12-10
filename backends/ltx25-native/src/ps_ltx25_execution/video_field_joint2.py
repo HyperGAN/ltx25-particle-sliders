@@ -8,9 +8,9 @@ from dataclasses import replace
 import torch
 from particle_sliders import joint2 as recipe
 from particle_sliders.joint2_attachment import PairedFieldRows, open_native_training, paired_native_game
-from particle_sliders.field_critic import seed_initialization_rng
 from particle_sliders.inference import InferenceBackend, InferenceBinding, native_identity
 from particle_sliders.lifecycle import Binding, native_cleanup
+from particle_sliders.paired_profiles import seeded
 from particle_sliders.response import ResponseBackend
 from particle_sliders.restoration import _restore_all
 from ps_ltx25_native import contracts, lifecycle
@@ -62,8 +62,7 @@ def prepare(options, *, runtime=None, construction):
                                       contracts.geometry(options))
         rows = PairedFieldRows(VideoRows(native_rows), channel_axis=1)
         devices = sorted({dev.index for dev in (runtime.device, runtime.dit_device) if dev.type == "cuda"})
-        with torch.random.fork_rng(devices=devices):
-            seed_initialization_rng(options.get("seed", 7), devices)
+        with seeded(options.get("seed", 7), devices):
             adapter = paired.adapter_for(runtime)
             critic = paired.critic_for(shape[1]).to(runtime.dit_device)
             backend = VideoFieldResponse(runtime, adapter, shape)

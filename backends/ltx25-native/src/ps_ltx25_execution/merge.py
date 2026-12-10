@@ -36,11 +36,9 @@ def _cohort(spec):
     identity, configuration = spec["identity"], spec["configuration"]
     profile = (identity["protocol"], configuration.get("source_profile"))
     if spec["backend"] in PAIRED:
-        if spec["backend"] in JOINT2:
-            from particle_sliders.joint2 import geometry
-        else:
-            from particle_sliders.anima_v2 import geometry
-        if (profile != PROFILES[spec["backend"]] or configuration["architecture"] != geometry()
+        from particle_sliders.paired_profiles import ARCHIVED, FRESH, paired_profile
+        stamp = paired_profile(FRESH if spec["backend"] in JOINT2 else ARCHIVED)
+        if (profile != PROFILES[spec["backend"]] or configuration["architecture"] != stamp.geometry()
                 or identity["model"].get("model_id") != MODEL_ID or identity["model"].get("revision") != MODEL_REVISION
                 or identity["network_schema"].get("particles") != [[256, 4], "torch.float32"]):
             raise ValueError("Invalid particle bank, architecture or frozen LTX video model for this paired union")
