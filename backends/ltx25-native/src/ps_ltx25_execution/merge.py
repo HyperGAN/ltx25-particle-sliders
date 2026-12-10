@@ -10,6 +10,12 @@ PROFILES = {
     "ltx25_native_video_paired": (
         "ltx25-full-video-velocity-paired-form-v1", "ltx25-native-video-dit-attn1-attn2-qkvo-cycle28-v1",
     ),
+    "ltx25_native_video_paired_field_joint2": (
+        "ltx25-full-video-velocity-paired-form-v1", "ltx25-native-video-dit-attn1-attn2-qkvo-joint2-v1",
+    ),
+    "ltx25_native_video_paired_joint2": (
+        "ltx25-full-video-velocity-paired-form-v1", "ltx25-native-video-dit-attn1-attn2-qkvo-joint2-v1",
+    ),
     "ltx25_native_video": (
         "ltx25-native-full-video-velocity-frozen-neutral-audio-v3",
         "ltx25-native-gemma4-te4-video-connectors-r4-a4-v5",
@@ -20,14 +26,20 @@ PROFILES = {
     ),
 }
 
+JOINT2 = ("ltx25_native_video_paired_field_joint2", "ltx25_native_video_paired_joint2")
+PAIRED = ("ltx25_native_video_paired_field", "ltx25_native_video_paired", *JOINT2)
+
 
 def _cohort(spec):
     from ps_ltx25_native.contracts import MODEL_ID, MODEL_REVISION, digest
 
     identity, configuration = spec["identity"], spec["configuration"]
     profile = (identity["protocol"], configuration.get("source_profile"))
-    if spec["backend"] in ("ltx25_native_video_paired", "ltx25_native_video_paired_field"):
-        from particle_sliders.anima_v2 import geometry
+    if spec["backend"] in PAIRED:
+        if spec["backend"] in JOINT2:
+            from particle_sliders.joint2 import geometry
+        else:
+            from particle_sliders.anima_v2 import geometry
         if (profile != PROFILES[spec["backend"]] or configuration["architecture"] != geometry()
                 or identity["model"].get("model_id") != MODEL_ID or identity["model"].get("revision") != MODEL_REVISION
                 or identity["network_schema"].get("particles") != [[256, 4], "torch.float32"]):
@@ -70,7 +82,11 @@ def install(session, packets, weights):
 
     network = session.binding.network
     if hasattr(network, "particles"):
-        from .paired import install_paired_union
+        # joint2 leaves each carry their own shared mixing net under "net.".
+        if hasattr(network, "net"):
+            from .paired_joint2 import install_paired_union
+        else:
+            from .paired import install_paired_union
         return install_paired_union(network, packets, weights)
     replacements = []
     for index, branch in enumerate(network.branches):

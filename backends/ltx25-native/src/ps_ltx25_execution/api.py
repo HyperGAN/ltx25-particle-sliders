@@ -11,6 +11,27 @@ from .sources import record, validate_factory
 
 _OWNER_LOCK = threading.RLock()
 GEOMETRY = dict(height=512, width=768, frames=17, text_tokens=128, fps=24.)
+# Fresh paired runs train the joint2 winner. The cycle28 (anima-2b-v2) backends
+# stay registered, byte-identical, so archived paired FULLs and RAWs still load.
+FRESH_FORMULATION = "particle-joint2-r16-v1"
+CYCLE28_FORMULATION = "anima-2b-v2"
+PAIRED_BACKENDS = {
+    "ltx25_native_video_paired": CYCLE28_FORMULATION,
+    "ltx25_native_video_paired_field": CYCLE28_FORMULATION,
+    "ltx25_native_video_paired_joint2": FRESH_FORMULATION,
+    "ltx25_native_video_paired_field_joint2": FRESH_FORMULATION,
+}
+FIELD_BACKENDS = {CYCLE28_FORMULATION: "ltx25_native_video_paired_field",
+                  FRESH_FORMULATION: "ltx25_native_video_paired_field_joint2"}
+
+
+def paired_modules(name):
+    """Return the (paired, lifecycle) modules that own one paired backend name."""
+    if PAIRED_BACKENDS[name] == FRESH_FORMULATION:
+        from . import paired_joint2 as paired, video_field_joint2 as field
+    else:
+        from . import paired, video_field as field
+    return paired, paired if name == paired.NAME else field
 
 
 def runtime_policy(owner, profile=STORAGE):
@@ -128,20 +149,24 @@ class OwnedTraining:
 
 
 def select_training(config, packet):
-    """Resolve historical FULLs from their exact config. Fresh native requests use paired video attention."""
+    """Resolve historical FULLs from their exact config. Fresh native requests use paired video attention.
+
+    Fresh paired runs train the joint2 winner (particle-joint2-r16-v1). A paired
+    FULL resumes on the backend it was written with, so archived cycle28 FULLs
+    keep anima-2b-v2. An explicit anima-2b-v2 request still trains cycle28.
+    """
     from particle_sliders.lifecycle import SessionConfig
     from ps_ltx25_native.contracts import BACKEND_NAME
-    original_paired, paired_field = "ltx25_native_video_paired", "ltx25_native_video_paired_field"
-    known = (BACKEND_NAME, original_paired, paired_field)
+    known = (BACKEND_NAME, *PAIRED_BACKENDS)
     opts = config.options
     requested = opts.pop("training_formulation", None)
-    if config.backend not in known or requested not in (None, "legacy", "anima-2b-v2"):
+    if config.backend not in known or requested not in (None, "legacy", *FIELD_BACKENDS):
         raise ValueError("Unknown LTX native training profile")
     saved = packet["manifest"]["config"]["backend"] if packet is not None else None
     if saved is not None:
         if (saved not in known or config.backend not in (BACKEND_NAME, saved)
                 or requested == "legacy" and saved != BACKEND_NAME
-                or requested == "anima-2b-v2" and saved == BACKEND_NAME):
+                or requested in FIELD_BACKENDS and PAIRED_BACKENDS.get(saved) != requested):
             raise ValueError("LTX FULL profile differs from requested training formulation")
         name = saved
     elif requested == "legacy":
@@ -149,9 +174,9 @@ def select_training(config, packet):
             raise ValueError("Legacy training requires the historical LTX backend")
         name = BACKEND_NAME
     else:
-        name = paired_field
+        name = FIELD_BACKENDS[requested or FRESH_FORMULATION]
     if name != BACKEND_NAME:
-        opts["training_formulation"] = "anima-2b-v2"
+        opts["training_formulation"] = PAIRED_BACKENDS[name]
     return SessionConfig(name, config.cohort, **opts)
 
 
@@ -175,14 +200,10 @@ def open_training(config, *, admission, resume=None, execution_profile=STORAGE):
     if packet is not None:
         _check_packet(packet)
     config = select_training(config, packet)
-    if config.backend in ("ltx25_native_video_paired", "ltx25_native_video_paired_field"):
-        from . import paired
-        from .paired import PairedCheckpointing as OfficialLTXCheckpointing
+    if config.backend in PAIRED_BACKENDS:
+        paired, lifecycle = paired_modules(config.backend)
+        OfficialLTXCheckpointing = paired.PairedCheckpointing
         paired.verify_runtime()
-        if config.backend == paired.NAME:
-            lifecycle = paired
-        else:
-            from . import video_field as lifecycle
     lifecycle.validate_options(config.options)
     runtime = storage = session = owned = None
     primary = None
@@ -262,10 +283,8 @@ def render_latents(artifact, *, admission, options, prompt, seed=7, strength=1.,
     from particle_slider_merging.union import is_union
     merged = is_union(artifact)
     packet = None if merged else read_inference(artifact)
-    if packet is not None and packet["specification"]["backend"] == "ltx25_native_video_paired":
-        from .paired import NATIVE_BACKEND
-    elif packet is not None and packet["specification"]["backend"] == "ltx25_native_video_paired_field":
-        from .video_field import NATIVE_BACKEND
+    if packet is not None and packet["specification"]["backend"] in PAIRED_BACKENDS:
+        NATIVE_BACKEND = paired_modules(packet["specification"]["backend"])[1].NATIVE_BACKEND
     if packet is not None and packet["specification"]["configuration"]["geometry"] != GEOMETRY:
         raise ValueError("the captured full17-frame768x512 RAW geometry is required before construction")
     output = Path(output)
@@ -282,7 +301,7 @@ def render_latents(artifact, *, admission, options, prompt, seed=7, strength=1.,
                 if merged:
                     from .merge import open_merged
                     session = open_merged(artifact, required_geometry=GEOMETRY,
-                                          required_backend=(NATIVE_BACKEND.name, "ltx25_native_video_paired", "ltx25_native_video_paired_field"), **request)
+                                          required_backend=(NATIVE_BACKEND.name, *PAIRED_BACKENDS), **request)
                 else:
                     session = open_inference(packet, backend=NATIVE_BACKEND, **request)
             values = [cell.cell_contents for cell in (session.binding.close.__closure__ or ())]
@@ -346,13 +365,13 @@ def cache(options, pairs, output, *, admission, seeds=(7, 19)):
     from ps_ltx25_native.contracts import validate_core
     from .storage import ScopedOriginalLoader
     local_options(options)
-    if options.get("training_formulation", "anima-2b-v2") == "legacy":
+    formulation = options.get("training_formulation", FRESH_FORMULATION)
+    if formulation == "legacy":
         validate_core()
     else:
-        if options.get("training_formulation", "anima-2b-v2") != "anima-2b-v2":
+        if formulation not in FIELD_BACKENDS:
             raise ValueError("Unknown LTX teacher cache formulation")
-        from .paired import verify_runtime
-        verify_runtime()
+        paired_modules(FIELD_BACKENDS[formulation])[0].verify_runtime()
     runtime = storage = adapter = None
     primary = None
     with _OWNER_LOCK:
