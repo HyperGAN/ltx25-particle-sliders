@@ -145,7 +145,8 @@ def test_field_keeps_video_coordinates_paired_and_differentiable():
                                    torch.autograd.grad(folded.sum(), sample)[0])
 
 
-@pytest.mark.parametrize("formulation, module", FORMULATIONS)
+@pytest.mark.parametrize("formulation, module", [pytest.param(PROFILE, video_field_joint2, id="joint2"),
+                                                 pytest.param(cycle28.PROFILE, paired, id="cycle28")])
 def test_original_paired_full_and_raw_replay_through_sealed_factory(tmp_path, monkeypatch, formulation, module):
     cache = tmp_path / "cache"
     cache.mkdir()

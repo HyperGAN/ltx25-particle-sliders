@@ -13,9 +13,6 @@ PROFILES = {
     "ltx25_native_video_paired_field_joint2": (
         "ltx25-full-video-velocity-paired-form-v1", "ltx25-native-video-dit-attn1-attn2-qkvo-joint2-v1",
     ),
-    "ltx25_native_video_paired_joint2": (
-        "ltx25-full-video-velocity-paired-form-v1", "ltx25-native-video-dit-attn1-attn2-qkvo-joint2-v1",
-    ),
     "ltx25_native_video": (
         "ltx25-native-full-video-velocity-frozen-neutral-audio-v3",
         "ltx25-native-gemma4-te4-video-connectors-r4-a4-v5",
@@ -26,7 +23,7 @@ PROFILES = {
     ),
 }
 
-JOINT2 = ("ltx25_native_video_paired_field_joint2", "ltx25_native_video_paired_joint2")
+JOINT2 = ("ltx25_native_video_paired_field_joint2",)
 PAIRED = ("ltx25_native_video_paired_field", "ltx25_native_video_paired", *JOINT2)
 
 
