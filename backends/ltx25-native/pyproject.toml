@@ -10,8 +10,8 @@ readme = "README.md"
 requires-python = ">=3.11,<3.15"
 dependencies = [
  "particle-slider-merging @ git+https://github.com/HyperGAN/particle-sliders.git@70d98a31177c440e23497ae988e235cc502def20#subdirectory=packages/particle-slider-merging",
- "particle-sliders-core @ git+https://github.com/HyperGAN/particle-sliders.git@d19d573645001a4bdffebe933d79911319965d21#subdirectory=packages/particle-sliders-core",
- "particlegan==0.17.0", "torch==2.13.0",
+ "particle-sliders-core @ git+https://github.com/HyperGAN/particle-sliders.git@461117f6e1a7ff63d7c0626e742fda5c24e855df#subdirectory=packages/particle-sliders-core",
+ "particlegan==0.18.0", "torch==2.13.0",
  "diffusers @ git+https://github.com/huggingface/diffusers.git@35087a644038eb531f48581708d4763044cb4852",
  "transformers==5.15.0", "accelerate>=1.15,<2", "safetensors>=0.8,<1",
  "sentencepiece>=0.2,<1", "protobuf>=7,<8", "pillow>=13,<14", "av>=16,<18"
