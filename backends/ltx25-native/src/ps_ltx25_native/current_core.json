@@ -2,7 +2,7 @@
   "distribution": "particle-sliders-core",
   "version": "0.17.0",
   "repository": "https://github.com/HyperGAN/particle-sliders",
-  "commit": "0f72a7fdb1364dacead7807a03224cee807d760d",
+  "commit": "d19d573645001a4bdffebe933d79911319965d21",
   "particlegan": "0.17.0",
   "checked_api_files": {
     "backends.py": "383ff6ea3d8ceedbda1c3ff881a41a14c9f5c023188f684d2016206e13ef7256",

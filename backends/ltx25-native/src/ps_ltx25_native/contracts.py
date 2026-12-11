@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 
 BACKEND_NAME = "ltx25_native_video"
-CORE_REVISION = "0f72a7fdb1364dacead7807a03224cee807d760d"
+CORE_REVISION = "d19d573645001a4bdffebe933d79911319965d21"
 CORE_VERSION = "0.17.0"
 PG_VERSION = "0.17.0"
 PG_SOURCE_PROFILE = "release-0.17.0"
