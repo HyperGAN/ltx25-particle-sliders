@@ -8,7 +8,7 @@ yet to be measured. The earlier BF16 training estimates of 48/80 GiB describe
 split placement without block checkpointing or offload. [Memory budget](MEMORY.md)
 
 The [isolated CPU preview](backends/ltx25-modern/README.md) uses Particle Sliders
-core 0.16.0 and ParticleGAN 0.16.0. It exercises synthetic video-field training,
+core 0.17.0 and ParticleGAN 0.17.0. It exercises synthetic video-field training,
 exact FULL resume and RAW response inference with a framewise Conv2d critic.
 
 The native LTX 2.5 owner package defaults to the joint2 winner
