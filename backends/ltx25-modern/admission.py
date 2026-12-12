@@ -8,7 +8,7 @@ import particle_sliders
 
 PRODUCT_SOURCES = {}
 CORE_FILES = {}
-CORE_COMMIT = 'd19d573645001a4bdffebe933d79911319965d21'
+CORE_COMMIT = 'e61aea24da8bbc427b04c779f0d628afd45303ed'
 PRODUCT_ROOT = Path(__file__).resolve().parent
 CORE_ROOT = Path(particle_sliders.__file__).resolve().parent
 
@@ -20,7 +20,7 @@ def _files(root, suffixes):
 
 
 def admit():
-    if (version('particle-sliders-core'), version('particle-sliders-ltx25-modern-preview')) != ('0.17.0', '0.2.0'):
+    if (version('particle-sliders-core'), version('particle-sliders-ltx25-modern-preview')) != ('0.18.0', '0.2.0'):
         raise ValueError('exact core/product version differs from dummy preview')
     core = _files(CORE_ROOT, ('.py', '.json', '.hndl'))
     if core != CORE_FILES:

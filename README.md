@@ -8,13 +8,13 @@ yet to be measured. The earlier BF16 training estimates of 48/80 GiB describe
 split placement without block checkpointing or offload. [Memory budget](MEMORY.md)
 
 The [isolated CPU preview](backends/ltx25-modern/README.md) uses Particle Sliders
-core 0.17.0 and ParticleGAN 0.17.0. It exercises synthetic video-field training,
+core 0.18.0 and ParticleGAN 0.18.0. It exercises synthetic video-field training,
 exact FULL resume and RAW response inference with a framewise Conv2d critic.
 
 The native LTX 2.5 owner package defaults to the joint2 winner
 (`particle-joint2-r16-v1`): shared-net rank-16 branches with one width-384 mixing
-net, the antisymmetric joint2 critic and Unified v17 on core 0.17.0 and
-ParticleGAN 0.17.0. Both video attention layers in every DiT block receive
+net, the antisymmetric joint2 critic and Unified v20 on core 0.18.0 and
+ParticleGAN 0.18.0. Both video attention layers in every DiT block receive
 Q/K/V/O branches. Archived cycle28 paired FULLs and RAWs still resume and load.
 Older FULL and RAW artifacts retain their original source-verified product environments. [Native setup and replay](backends/ltx25-native/README.md)
 

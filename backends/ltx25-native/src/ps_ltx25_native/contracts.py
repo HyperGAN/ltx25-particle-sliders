@@ -5,10 +5,10 @@ import math
 from pathlib import Path
 
 BACKEND_NAME = "ltx25_native_video"
-CORE_REVISION = "d19d573645001a4bdffebe933d79911319965d21"
-CORE_VERSION = "0.17.0"
-PG_VERSION = "0.17.0"
-PG_SOURCE_PROFILE = "release-0.17.0"
+CORE_REVISION = "e61aea24da8bbc427b04c779f0d628afd45303ed"
+CORE_VERSION = "0.18.0"
+PG_VERSION = "0.18.0"
+PG_SOURCE_PROFILE = "release-0.18.0"
 MODEL_ID = "Lightricks/LTX-2.5-Diffusers"
 MODEL_REVISION = "4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3"
 PROTOCOL = "ltx25-native-full-video-velocity-frozen-neutral-audio-v3"
