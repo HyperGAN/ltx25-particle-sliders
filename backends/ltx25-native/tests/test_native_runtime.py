@@ -97,8 +97,8 @@ def test_native_factory_full_replay_and_raw(tmp_path):
     options["cache_index_sha256"] = write_cache(cache, runtime, options)
     config = SessionConfig(BACKEND_NAME, "tiny-native-replay", **options)
     with open_training(config, runtime=runtime) as session:
-        assert session.game.recipe.critic_formulation == "unified_v17"
-        assert session.game.recipe.optimizer_family == "unified_v17_equil"
+        assert session.game.recipe.critic_formulation == "unified_v20"
+        assert session.game.recipe.optimizer_family == "unified_v20_equil"
         assert session.game.recipe.ema_decay == 0.0
         critic = session.game.critic
         assert [module.kernel.kernel_size for module in (critic.context, critic.field, critic.temporal)] == [

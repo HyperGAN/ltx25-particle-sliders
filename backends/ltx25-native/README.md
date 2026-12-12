@@ -1,14 +1,14 @@
 # Native LTX 2.5
 
 Fresh owner-injected training defaults to `particle-joint2-r16-v1`, the current
-leaderboard winner, on Particle Sliders core 0.17.0 and ParticleGAN 0.17.0.
+leaderboard winner, on Particle Sliders core 0.18.0 and ParticleGAN 0.18.0.
 Rank-16, alpha-8 shared-net branches share a 256 × 4 bank and one width-384
 mixing net across video self-attention and text cross-attention Q/K/V/O on
 every DiT block. Each branch keeps its own down, router and zero-initialized
 up. The width-128 joint2 critic reads each [candidate, target, neutral]
 triplet at every video position in one spectrally normalized encoder and
 scores `0.5 * (J(c, t, n) - J(t, c, n))`, mean-pooled, so the target itself
-scores exactly zero. Common noise is sigma 0.15 under stock Unified v17.
+scores exactly zero. Common noise is sigma 0.15 under stock Unified v20.
 Archived `anima-2b-v2` (cycle28) paired FULLs resume with their recorded
 formulation, and their RAWs replay and merge as before. The DiT predicts a full B,C,T,H,W
 velocity. During training, ParticleGAN sees its contiguous B,C,T×H,W view

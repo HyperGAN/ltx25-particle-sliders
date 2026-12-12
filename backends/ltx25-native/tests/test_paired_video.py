@@ -76,7 +76,7 @@ def test_paired_train_resume_and_replay(tmp_path, monkeypatch):
         assert isinstance(game.critic, JointComparatorCritic) and isinstance(game.network, SharedNetAttentionAdapter)
         assert len({id(branch.net) for branch in game.network.branches}) == 1
         assert game.signature["backend"]["source_profile"] == paired_joint2.SOURCE
-        assert game.signature["pg_version"] == "0.17.0"
+        assert game.signature["pg_version"] == "0.18.0"
         assert len(game.network.names) == 8 and not any("audio" in n for n in game.network.names)
         # The owner's 147,456 scalars exercise ParticleGAN's >8,192-coordinate penalty.
         assert game.response_shape == (1, 128, 48, 24) and game.sigma == .15
