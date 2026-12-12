@@ -8,7 +8,7 @@ import particle_sliders
 
 PRODUCT_SOURCES = {}
 CORE_FILES = {}
-CORE_COMMIT = 'e61aea24da8bbc427b04c779f0d628afd45303ed'
+CORE_COMMIT = '9700a8efb031fb0f52380578ab9a4ec8e9c1393a'
 PRODUCT_ROOT = Path(__file__).resolve().parent
 CORE_ROOT = Path(particle_sliders.__file__).resolve().parent
 

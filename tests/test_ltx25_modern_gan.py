@@ -41,7 +41,7 @@ def test_real_hypergan_graph_matched_values_vjp_and_penalty_second_derivatives()
     assert isinstance(critic.graph['field2'], nn.Conv2d)
     assert isinstance(critic.graph['score0'], nn.Linear)
     identity = json.loads(critic.extra_repr())
-    assert identity['hypergan_commit'] == '47bddd1bc639cdd84f25c035a70e336f0608bfa3'
+    assert identity['hypergan_commit'] == 'ea6e227fbe63b26b0129390d2589ea6ab1316ee7'
     assert identity['hndl_version'] == '0.10.0'
     assert identity['temporal_readout'].startswith('framewise-spatial-score-mean')
     value = torch.randn(2, 3, 2, 2, 3, dtype=torch.float64, requires_grad=True)
@@ -235,7 +235,7 @@ def test_installed_package_has_exact_opt_in_dependency_and_entry_points():
     from importlib.metadata import distribution
     dist = distribution('particle-sliders-ltx25-modern-preview')
     assert 'site-packages' in str(Path(product.__file__).resolve())
-    assert any('e61aea24da8bbc427b04c779f0d628afd45303ed' in req for req in dist.requires)
+    assert any('9700a8efb031fb0f52380578ab9a4ec8e9c1393a' in req for req in dist.requires)
     assert {ep.group for ep in dist.entry_points} == {
         'particle_sliders.response_backends', 'particle_sliders.inference_backends'}
 
