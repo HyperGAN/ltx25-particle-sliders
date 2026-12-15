@@ -1,7 +1,7 @@
 # Native LTX 2.5
 
 Fresh owner-injected training defaults to `particle-joint2-r16-v1`, the current
-leaderboard winner, on Particle Sliders core 0.18.0 and ParticleGAN 0.18.0.
+leaderboard winner, on Particle Sliders core 0.18.1 and ParticleGAN 0.18.1.
 Rank-16, alpha-8 shared-net branches share a 256 × 4 bank and one width-384
 mixing net across video self-attention and text cross-attention Q/K/V/O on
 every DiT block. Each branch keeps its own down, router and zero-initialized
