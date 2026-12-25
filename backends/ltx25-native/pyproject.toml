@@ -14,7 +14,7 @@ dependencies = [
  "particlegan==0.18.1", "torch==2.13.0",
  "diffusers @ git+https://github.com/huggingface/diffusers.git@35087a644038eb531f48581708d4763044cb4852",
  "transformers==5.15.0", "accelerate>=1.15,<2", "safetensors>=0.8,<1",
- "sentencepiece>=0.2,<1", "protobuf>=7,<8", "pillow>=13,<14", "av>=16,<18"
+ "sentencepiece>=0.2.1,<1", "protobuf>=7,<8", "pillow>=13,<14", "av>=16,<20"
 ]
 [project.optional-dependencies]
 test = ["pytest>=8,<10"]
