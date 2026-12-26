@@ -45,7 +45,7 @@ def staged():
         sources = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
                    for path in sorted(destination.iterdir())}
         core = json.loads((ROOT / 'core-current-runtime.json').read_text())
-        if core['commit'] != 'd19d573645001a4bdffebe933d79911319965d21':
+        if core['commit'] != '9e3a89867cf98109c0cc8e8ef7800449697bfdd9':
             raise ValueError('unreviewed core source profile')
         admission = replace_once((ROOT / 'admission.py').read_text(), 'PRODUCT_SOURCES = {}',
                                  'PRODUCT_SOURCES = ' + repr(sources))

@@ -1,21 +1,22 @@
 {
   "distribution": "particle-sliders-core",
-  "version": "0.17.0",
+  "version": "0.18.1",
   "repository": "https://github.com/HyperGAN/particle-sliders",
-  "commit": "d19d573645001a4bdffebe933d79911319965d21",
-  "particlegan": "0.17.0",
+  "commit": "9e3a89867cf98109c0cc8e8ef7800449697bfdd9",
+  "particlegan": "0.18.1",
   "checked_api_files": {
     "backends.py": "383ff6ea3d8ceedbda1c3ff881a41a14c9f5c023188f684d2016206e13ef7256",
-    "engine.py": "83d92c417028d0eeaf9a5e4d648861429c97e174cdae1208da03ab054d91eac3",
-    "engine_release.json": "f3de267f822dc665c3146ef408e4a3226092170e4b74e80214c76c4897f6372b",
+    "engine.py": "4548c7a6ee292a8a3a73589949dba9f250953da3dc4f84d09a22945d3fc1a37c",
+    "engine_release.json": "b44c44f10b57dcc688e15694abd3aedc9a76edbbcca18ed7f9b94de11372a71d",
     "field_critic.py": "4fbff8f1a01497f43c4b50b116a69bde5b01a6aeff6bb63d4e0c9418e69f39d1",
     "inference.py": "60ba1364f67a69e2a2b055cc4d27678e2f2159d98f45bf95090d3bcdce923ed6",
-    "initialization.py": "a6a4d793cfa7433c95830351740e3a0b2e1bf3d1eae2bc927a39b0a7d859f5c5",
+    "initialization.py": "7526f1a89699f1a9a02d7dbc9861a0ce710f4862d2f61ce25fd5f96181d1f092",
     "lifecycle.py": "c1b77a96733e57b40ab9be085bcd043520193b848034075361a95339f5d00fbd",
     "response.py": "f11252c42d497fda2b03acf38ec949192af2b93f5852f0adb5f015f54a0be03b",
     "restoration.py": "447352d536d3da81d4035a6f5859ad7b05f0b2abbe9275c5b69faaf080cb7472",
-    "optimizer_policy.py": "412eb6754b4c5587dac7ce58ef63b7fd1f5ffba476cb9ca860422b9cae9ba612"
+    "optimizer_policy.py": "412eb6754b4c5587dac7ce58ef63b7fd1f5ffba476cb9ca860422b9cae9ba612",
+    "_release.py": "2cc14538e5e4c67b4fa1c8701347f4dff3ecbb71c0f86428fbbe479558afa481"
   },
-  "pg_source_profile": "release-0.17.0",
+  "pg_source_profile": "release-0.18.1",
   "upstream_release": true
 }
