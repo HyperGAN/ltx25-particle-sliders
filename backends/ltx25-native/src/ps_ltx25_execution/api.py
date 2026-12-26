@@ -99,7 +99,7 @@ class OwnedTraining:
             self.failed = True
             raise
 
-    def commit(self, output):
+    def commit(self, output, *, deliver=True):
         if self.closed or self.failed or self.cleanup_pending:
             raise RuntimeError("do not claim a failed/unknown update as a commit")
         self._check()
@@ -108,15 +108,44 @@ class OwnedTraining:
         output = Path(output)
         full, raw = output / f"FULL-{step:06d}.pt", output / f"RAW-{step:06d}.pt"
         commit = output / f"COMMIT-{step:06d}.json"
-        if any(p.exists() for p in (full, raw, commit)):
+        proof = Path(str(raw) + ".export-v2.json")
+        if any(p.exists() for p in (full, raw, commit, proof)):
             raise FileExistsError("new commit paths only; no completed-state overwrite")
         self._session.checkpoint(full)
-        self._session.export_inference(raw, selection="raw")
+        full_record = record(full)
+        policy = self.configuration.options.get("export_policy", "raw") if deliver and step else "raw"
+        if policy == "raw":
+            self._session.export_inference(raw, selection="raw")
+        else:
+            from particle_sliders.engine import _hash
+            from particle_sliders.export_v2 import export_weights, write_receipt
+            from particle_sliders.lifecycle import atomic_save
+
+            try:
+                self._storage.placement.assert_resting()
+                self._storage.assert_inactive()
+                with self._checkpoint.calibration(), export_weights(
+                    self._session.game, policy=policy, observation=self._session.binding.observation,
+                    groups=lambda _, prepared: _hash(prepared.row.neutral["tokens"]),
+                ) as receipt:
+                    # The packet owns CPU clones. Write after restoring flags and the live adapter.
+                    packet = self._session.export_inference(selection="raw")
+                self._storage.placement.assert_resting()
+                self._check()
+                atomic_save(raw, packet)
+                write_receipt(raw, dict(receipt, full_sha256=full_record["sha256"], completed_steps=step))
+            except BaseException:
+                self.failed = True
+                raise
         value = dict(schema="LTX25-owned-exact-state-commit-v1", completed_steps=step,
-                     FULL=record(full), RAW=record(raw), selection="raw", ema_decay=None,
+                     FULL=full_record, RAW=record(raw), selection="raw", ema_decay=None,
                      actual_optimizer_rates=dict(G=[x["lr"] for x in self._session.game.opt_g.param_groups],
                                                  D=[x["lr"] for x in self._session.game.opt_d.param_groups]),
                      initialization=self._session.game.backend.fresh_initialization)
+        if "export_policy" in self.configuration.options:
+            value["export_policy"] = policy
+            if policy != "raw":
+                value["export_receipt"] = record(proof)
         atomic_json(commit, value)
         atomic_json(output / "LATEST.json", dict(completed_steps=step, COMMIT=record(commit)), replace=True)
         self._check()
@@ -176,6 +205,16 @@ def select_training(config, packet):
         name = FIELD_BACKENDS[requested or FRESH_FORMULATION]
     if name != BACKEND_NAME:
         opts["training_formulation"] = PAIRED_BACKENDS[name]
+    if name == FIELD_BACKENDS[FRESH_FORMULATION]:
+        if saved is None:
+            from particle_sliders.export_v2 import EXPORT_V2
+            opts.setdefault("export_policy", EXPORT_V2)
+        else:
+            previous = packet["manifest"]["config"]["options"]
+            if "export_policy" in previous:
+                opts.setdefault("export_policy", previous["export_policy"])
+            if opts.get("export_policy") != previous.get("export_policy"):
+                raise ValueError("LTX delivery policy differs from the FULL")
     return SessionConfig(name, config.cohort, **opts)
 
 
@@ -257,10 +296,10 @@ def train(config, output, *, admission, resume=None, stop_after):
         if type(stop_after) is not int or not inherited < stop_after <= config.options["steps"]:
             raise ValueError("explicit missing budget inside frozen horizon required")
         atomic_json(output / "execution-entry.json", session.entry)
-        commits = [session.commit(output)]  # genuine FULL0 or exact restored entry
+        commits = [session.commit(output, deliver=False)]  # genuine FULL0 or exact restored entry
         while session.completed_steps < stop_after:
             session.step()
-            commits.append(session.commit(output))
+            commits.append(session.commit(output, deliver=session.completed_steps == stop_after))
         result = dict(completed_steps=session.completed_steps, inherited_steps=inherited,
                       new_updates=session.completed_steps-inherited, commits=commits,
                       automatic_continuation=False, selection="raw", ema_decay=None,

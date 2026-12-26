@@ -18,6 +18,13 @@ ParticleGAN 0.18.1. Both video attention layers in every DiT block receive
 Q/K/V/O branches. Archived cycle28 paired FULLs and RAWs still resume and load.
 Older FULL and RAW artifacts retain their original source-verified product environments. [Native setup and replay](backends/ltx25-native/README.md)
 
+Fresh native owner fits use Export v2 for the RAW at `stop_after`. The owner
+fits the correction on frozen training video responses with the original
+audio conditioning and gradient checkpointing. The final commit names the
+receipt beside the RAW. Use that adapter for sampling. Earlier snapshots and
+every FULL keep the training weights, and untagged FULLs retain their
+historical export behavior.
+
 The legacy UNI trainer publishes its sample grid with the Diffusers MP4 encoder
 and PyAV. Its training receipt and grid manifest record the SHA256 of the
 exported LoRA. Use `--no_sample` for a weights-only run.
