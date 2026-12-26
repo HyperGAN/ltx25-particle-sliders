@@ -26,7 +26,11 @@ def verify_runtime():
 
 
 def validate_options(options):
-    contracts.validate_options({k: v for k, v in options.items() if k != "training_formulation"})
+    contracts.validate_options({k: v for k, v in options.items() if k not in ("training_formulation", "export_policy")})
+    if "export_policy" in options:
+        from particle_sliders.export_v2 import EXPORT_V2, RAW
+        if options["export_policy"] not in (EXPORT_V2, RAW):
+            raise ValueError("Unsupported LTX delivery policy")
     if options.get("training_formulation", recipe.PROFILE) != recipe.PROFILE:
         raise ValueError("Unsupported LTX paired training formulation")
     for key, expected in (("critic_width", recipe.CRITIC_WIDTH), ("sigma", recipe.SIGMA),

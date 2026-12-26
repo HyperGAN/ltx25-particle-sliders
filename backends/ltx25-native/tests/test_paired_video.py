@@ -207,6 +207,12 @@ def test_archived_full_uses_its_sealed_backend():
 def test_fresh_requests_train_joint2_and_archived_paired_fulls_keep_cycle28():
     fresh = select_training(SessionConfig(BACKEND_NAME, "fresh"), None)
     assert fresh.backend == video_field_joint2.NAME and fresh.options["training_formulation"] == PROFILE
+    assert fresh.options["export_policy"] == "paired-up-v2"
+    legacy = SessionConfig(video_field_joint2.NAME, "older", training_formulation=PROFILE)
+    saved = {"manifest": {"config": legacy.as_dict()}}
+    assert select_training(SessionConfig(BACKEND_NAME, "older"), saved) == legacy
+    with pytest.raises(ValueError, match="delivery policy"):
+        select_training(SessionConfig(BACKEND_NAME, "older", export_policy="paired-up-v2"), saved)
     for name in (video_field.NAME, paired.NAME):
         archived = SessionConfig(name, "archived", training_formulation=cycle28.PROFILE)
         packet = {"manifest": {"config": archived.as_dict()}}
@@ -215,6 +221,57 @@ def test_fresh_requests_train_joint2_and_archived_paired_fulls_keep_cycle28():
             select_training(SessionConfig(BACKEND_NAME, "archived", training_formulation=PROFILE), packet)
     explicit = select_training(SessionConfig(BACKEND_NAME, "c28", training_formulation=cycle28.PROFILE), None)
     assert explicit.backend == video_field.NAME and explicit.options["training_formulation"] == cycle28.PROFILE
+
+
+def test_owner_delivery_uses_calibrated_video_and_preserves_full(tmp_path):
+    from types import SimpleNamespace
+    from particle_sliders.export_v2 import EXPORT_V2, export_weights, verify_receipt
+    from particle_sliders.inference import read_inference
+    from ps_ltx25_execution.api import OwnedTraining
+    from ps_ltx25_execution.checkpointing import OfficialLTXCheckpointing, _MISSING, _fields, _parameter_identity
+
+    class FixtureCheckpointing(OfficialLTXCheckpointing):
+        """Use the small CPU video DiT with the native checkpoint scale function."""
+        def __init__(self, session, transformer):
+            self.session, self.transformer = session, transformer
+            self._next, self._active, self._failed = session.game.completed_steps + 1, False, False
+            self._manifest, self._signature = session.manifest, session.game.signature
+            self._modules = tuple(transformer.named_modules())
+            self._original = tuple((name, module, _fields(module)) for name, module in self._modules)
+            self._parameters = _parameter_identity(transformer)
+            self._methods = {"forward": _MISSING}
+
+        def enable(self):
+            native = self.transformer.forward
+            self.transformer.forward = lambda x: paired_joint2.checkpoint_with_scale(self.session.game.network, native, x)
+
+    runtime = VideoRuntime()
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    options = dict(model_dir=str(tmp_path), model_lock_sha256="0"*64, cache_dir=str(cache),
+                   steps=2, ema_decay=None, base_precision="float32", height=64, width=64, frames=9)
+    options["cache_index_sha256"] = write_cache(cache, runtime, options)
+    requested = SessionConfig(BACKEND_NAME, "delivery", **options)
+    config = select_training(requested, None)
+    storage = SimpleNamespace(assert_inactive=lambda: None, placement=SimpleNamespace(assert_resting=lambda: None))
+    with video_field_joint2.open_training(config, runtime=runtime) as run:
+        run.step()
+        full = run.checkpoint()
+        checkpoint = FixtureCheckpointing(run, runtime.transformer)
+        owner = OwnedTraining(run, checkpoint, storage, lambda: None, {})
+        commit = owner.commit(tmp_path)
+        assert commit["export_policy"] == EXPORT_V2 and commit["selection"] == "raw"
+        proof = verify_receipt(commit["RAW"]["path"])
+        assert proof["completed_steps"] == 1 and proof["full_sha256"] == commit["FULL"]["sha256"]
+        assert full["sha256"] == run.checkpoint()["sha256"]
+        assert "forward" not in vars(runtime.transformer)
+        with export_weights(run.game, groups=[0, 1]):
+            expected = run.export_inference()
+        assert read_inference(commit["RAW"]["path"])["sha256"] == expected["sha256"]
+        second = run.step()
+    assert select_training(requested, full) == config
+    with video_field_joint2.open_training(config, runtime=VideoRuntime(), resume=full) as resumed:
+        assert second == resumed.step()
 
 
 def test_archived_cycle28_factories_stay_byte_identical():

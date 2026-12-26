@@ -4,6 +4,7 @@ No framework import or work occurs at import. The caller owns admission and exec
 Each step returns only after exact runtime-field restoration; write FULL/RAW
 and inspect identities outside this helper. This is not a checkpoint migration.
 """
+from contextlib import contextmanager
 from copy import deepcopy
 import hashlib
 import inspect
@@ -162,6 +163,44 @@ class OfficialLTXCheckpointing:
                 and _parameter_identity(self.transformer) == self._parameters,
                 "original frozen eval Parameter objects/storage/dtype/device unchanged")
 
+    def _restore_fields(self):
+        # disable() alone overwrites the function and leaves a new attribute.
+        for _, module, fields in self._original:
+            for key, value in fields.items():
+                if value is _MISSING:
+                    module.__dict__.pop(key, None)
+                else:
+                    setattr(module, key, value)
+        for key, value in self._methods.items():
+            if value is _MISSING:
+                self.transformer.__dict__.pop(key, None)
+            else:
+                setattr(self.transformer, key, value)
+        self._restored()
+
+    @contextmanager
+    def calibration(self):
+        """Keep the native checkpoint scale in scope through both calibration VJPs."""
+        require(not self._active and not self._failed, "no nesting or retry after a failed attempt")
+        require(self.session.game.completed_steps == self._next - 1 and self.session.manifest == self._manifest
+                and self.session.game.signature == self._signature, "expected the committed training state")
+        self._restored()
+        self._active = True
+        try:
+            self.enable()
+            yield
+        except BaseException:
+            self._failed = True
+            raise
+        finally:
+            try:
+                self._restore_fields()
+            except BaseException:
+                self._failed = True
+                raise
+            finally:
+                self._active = False
+
     def step(self):
         require(not self._active and not self._failed, "no nesting or retry after a failed/unknown update")
         require(self.session.game.completed_steps == self._next - 1
@@ -188,20 +227,7 @@ class OfficialLTXCheckpointing:
             raise
         finally:
             try:
-                # disable() alone overwrites the function and leaves a new
-                # attribute. Restore BOTH exact presence and original objects.
-                for _, module, fields in self._original:
-                    for key, value in fields.items():
-                        if value is _MISSING:
-                            module.__dict__.pop(key, None)
-                        else:
-                            setattr(module, key, value)
-                for key, value in self._methods.items():
-                    if value is _MISSING:
-                        self.transformer.__dict__.pop(key, None)
-                    else:
-                        setattr(self.transformer, key, value)
-                self._restored()
+                self._restore_fields()
                 self._emit(dict(status="restored_before_checkpoint_or_export", step=self._next,
                     complete_update_returned=metrics is not None and primary is None,
                     primary_error_type=None if primary is None else type(primary).__name__,

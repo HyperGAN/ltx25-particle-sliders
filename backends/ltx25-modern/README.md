@@ -3,7 +3,9 @@
 The isolated CPU preview uses Particle Sliders core 0.18.1 and stock
 ParticleGAN 0.18.1 with Unified v20, explicit HNDL 0.10.0 and the pinned HyperGAN
 builder. It verifies installed package sources before opening a preview.
-Training, exact checkpoint resume and inference use RAW weights.
+Training and exact checkpoint resume use the current weights with EMA disabled.
+The shared session writer applies Export v2 to the synthetic session adapter.
+This preview continues to refuse native model exports.
 
 Install this preview in its own environment and run the synthetic fixtures
 from the repository root:

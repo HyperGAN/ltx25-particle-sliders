@@ -235,9 +235,26 @@ def test_installed_package_has_exact_opt_in_dependency_and_entry_points():
     from importlib.metadata import distribution
     dist = distribution('particle-sliders-ltx25-modern-preview')
     assert 'site-packages' in str(Path(product.__file__).resolve())
-    assert any('9e3a89867cf98109c0cc8e8ef7800449697bfdd9' in req for req in dist.requires)
+    assert any('0fcc428add5f94378cf57e7170c682d20b814b50' in req for req in dist.requires)
     assert {ep.group for ep in dist.entry_points} == {
         'particle_sliders.response_backends', 'particle_sliders.inference_backends'}
+
+
+def test_dummy_session_delivery_retains_full_and_native_refusal(tmp_path):
+    from particle_sliders.execution.session_worker import deliver, export_policy, save_checkpoint
+    from particle_sliders.export_v2 import EXPORT_V2, verify_receipt
+    from particle_sliders.lifecycle import UnsupportedOperation
+
+    with session() as current:
+        current.step()
+        original = current.checkpoint()["sha256"]
+        saved = save_checkpoint(current, tmp_path / "training.pt", export_policy(None, None))
+        path = deliver(current, tmp_path, saved, selection="raw", export_format="v1")
+        record = verify_receipt(path)
+        assert record["policy"] == EXPORT_V2 and record["training_sha256"] == saved["sha256"]
+        assert current.checkpoint()["sha256"] == original
+        with pytest.raises(UnsupportedOperation):
+            current.export_inference(selection="raw")
 
 
 def test_identical_neutral_conditions_ignore_row_index_and_teacher_content():
